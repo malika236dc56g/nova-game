@@ -96,13 +96,13 @@ public class HeroView extends View {
         paint.setLetterSpacing(0.14f);
         paint.setTextSize(h * 0.052f);
         paint.setColor(Color.parseColor("#C4B5FD"));
-        canvas.drawText("REAL-TIME  •  2-4 PLAYERS", tx, h * 0.20f, paint);
+        canvas.drawText("CARROM  •  CROSS & DOT", tx, h * 0.20f, paint);
         paint.setLetterSpacing(0f);
         paint.setTextSize(h * 0.19f);
         paint.setColor(Color.WHITE);
-        canvas.drawText("Carrom", tx, h * 0.52f, paint);
+        canvas.drawText("Nova", tx, h * 0.52f, paint);
         paint.setColor(Color.parseColor("#FFC24B"));
-        canvas.drawText("Board", tx, h * 0.75f, paint);
+        canvas.drawText("Game", tx, h * 0.75f, paint);
         paint.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
         paint.setTextSize(h * 0.058f);
         paint.setColor(Color.parseColor("#DDD6FE"));

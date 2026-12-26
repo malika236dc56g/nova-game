@@ -65,6 +65,13 @@ public class MainActivity extends Activity implements GameView.Listener {
     private TextView menuStatus;
     private LinearLayout menuLayout;
     private LinearLayout gameLayout;
+    private ScrollView homeScroll;
+    private LinearLayout ticLayout;
+    private TicTacToe ticGame = new TicTacToe();
+    private TicTacToeView ticView;
+    private TextView ticPill, ticScoreXView, ticScoreOView, ticDrawView;
+    private boolean ticVsCpu = false;
+    private int ticScoreX = 0, ticScoreO = 0, ticDraws = 0, ticStarter = TicTacToe.CROSS;
     private FrameLayout root;
 
     private int mode = MODE_LOCAL;
@@ -106,7 +113,7 @@ public class MainActivity extends Activity implements GameView.Listener {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         buildUi();
-        showMenu();
+        showHome();
     }
 
     // ---------------- UI ----------------
@@ -265,10 +272,21 @@ public class MainActivity extends Activity implements GameView.Listener {
         menuLayout.setOrientation(LinearLayout.VERTICAL);
         menuLayout.setPadding(dp(20), dp(22), dp(20), dp(26));
 
-        HeroView hero = new HeroView(this);
-        hero.setLayoutParams(new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(300)));
-        menuLayout.addView(hero);
+        Button backHome = pillButton("‹  All Games",
+                new int[]{Color.parseColor("#3B2578"), Color.parseColor("#241254")},
+                Color.WHITE);
+        LinearLayout.LayoutParams backLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        backLp.setMargins(0, 0, 0, dp(14));
+        backHome.setLayoutParams(backLp);
+        backHome.setOnClickListener(v -> showHome());
+        menuLayout.addView(backHome);
+        TextView carromTitle = label("Carrom", 34, Color.WHITE, true);
+        menuLayout.addView(carromTitle);
+        TextView carromSub = label("2, 3 or 4 players — one phone, Wi-Fi or Bluetooth",
+                13.5f, Color.parseColor("#C4B5FD"), false);
+        carromSub.setPadding(0, dp(3), 0, dp(8));
+        menuLayout.addView(carromSub);
 
         menuStatus = label("", 14.5f, Color.parseColor("#A7F3D0"), true);
         menuStatus.setGravity(Gravity.CENTER);
@@ -285,10 +303,10 @@ public class MainActivity extends Activity implements GameView.Listener {
                 "Pass and play with friends",
                 new int[]{Color.parseColor("#FB923C"), Color.parseColor("#C2410C")},
                 false, "›", v -> chooseLocalPlayers()));
-        menuLayout.addView(modeCard("Wi-Fi Match", "2 or 4 phones on the same Wi-Fi",
+        menuLayout.addView(modeCard("Wi-Fi Match", "Custom room — 2, 3 or 4 phones",
                 new int[]{Color.parseColor("#60A5FA"), Color.parseColor("#1D4ED8")},
                 false, "›", v -> chooseWifi()));
-        menuLayout.addView(modeCard("Bluetooth Match", "2 or 4 paired phones nearby",
+        menuLayout.addView(modeCard("Bluetooth Match", "Custom room — 2, 3 or 4 paired phones",
                 new int[]{Color.parseColor("#C084FC"), Color.parseColor("#7E22CE")},
                 false, "›", v -> chooseBluetooth()));
 
@@ -405,8 +423,12 @@ public class MainActivity extends Activity implements GameView.Listener {
         row.addView(newBtn);
         gameLayout.addView(row);
 
+        buildHomeUi();
+        buildTicUi();
+        root.addView(homeScroll);
         root.addView(scroll);
         root.addView(gameLayout);
+        root.addView(ticLayout);
         setContentView(root);
         this.menuScroll = scroll;
     }
@@ -416,6 +438,178 @@ public class MainActivity extends Activity implements GameView.Listener {
     private SeekBar strikerSlider;
     private boolean sliderGuard = false;
     private boolean winnerShown = false;
+
+    // ---------------- Nova Game home: choose a game ----------------
+    private void buildHomeUi() {
+        homeScroll = new ScrollView(this);
+        LinearLayout home = new LinearLayout(this);
+        home.setOrientation(LinearLayout.VERTICAL);
+        home.setPadding(dp(20), dp(22), dp(20), dp(26));
+        HeroView hero = new HeroView(this);
+        hero.setLayoutParams(new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(300)));
+        home.addView(hero);
+        TextView ask = label("Which game do you want to play?", 21, Color.WHITE, true);
+        ask.setGravity(Gravity.CENTER);
+        ask.setPadding(dp(6), dp(20), dp(6), dp(10));
+        home.addView(ask);
+        home.addView(modeCard("Carrom", "2, 3 or 4 players — Wi-Fi, Bluetooth, one phone",
+                new int[]{Color.parseColor("#FFD97A"), Color.parseColor("#FF9E2C")},
+                true, "◎", v -> showMenu()));
+        home.addView(modeCard("Cross & Dot", "2 players or vs computer",
+                new int[]{Color.parseColor("#F472B6"), Color.parseColor("#9D174D")},
+                false, "✕ ●", v -> chooseCrossDot()));
+        TextView note = label("Two games, one app — pick one and play!",
+                12.5f, Color.parseColor("#A78BFA"), false);
+        note.setGravity(Gravity.CENTER);
+        note.setPadding(dp(14), dp(14), dp(14), 0);
+        home.addView(note);
+        homeScroll.addView(home);
+    }
+
+    // ---------------- Cross & Dot ----------------
+    private void chooseCrossDot() {
+        new AlertDialog.Builder(this)
+                .setTitle("Cross & Dot")
+                .setItems(new String[]{"2 Players, One Phone", "Play vs Computer"},
+                        (d, which) -> startCrossDot(which == 1))
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void buildTicUi() {
+        ticLayout = new LinearLayout(this);
+        ticLayout.setOrientation(LinearLayout.VERTICAL);
+        ticLayout.setPadding(dp(18), dp(18), dp(18), dp(18));
+        ticLayout.setVisibility(View.GONE);
+        TextView title = label("Cross & Dot", 30, Color.WHITE, true);
+        title.setGravity(Gravity.CENTER);
+        ticLayout.addView(title);
+        TextView sub = label("Make a line of three to win", 13.5f,
+                Color.parseColor("#C4B5FD"), false);
+        sub.setGravity(Gravity.CENTER);
+        sub.setPadding(0, dp(2), 0, dp(14));
+        ticLayout.addView(sub);
+        LinearLayout scores = new LinearLayout(this);
+        scores.setOrientation(LinearLayout.HORIZONTAL);
+        ticScoreXView = ticScoreCard(scores, "✕  Cross", "#FFC24B");
+        ticDrawView = ticScoreCard(scores, "Draws", "#C4B5FD");
+        ticScoreOView = ticScoreCard(scores, "●  Dot", "#2DD4BF");
+        ticLayout.addView(scores);
+        LinearLayout pillRow = new LinearLayout(this);
+        pillRow.setGravity(Gravity.CENTER);
+        pillRow.setPadding(0, dp(14), 0, dp(12));
+        ticPill = label("Cross turn", 15, Color.parseColor("#3B0764"), true);
+        ticPill.setBackground(gradient(new int[]{Color.parseColor("#FFD97A"),
+                Color.parseColor("#FF9E2C")}, 999));
+        ticPill.setPadding(dp(22), dp(9), dp(22), dp(9));
+        pillRow.addView(ticPill);
+        ticLayout.addView(pillRow);
+        ticView = new TicTacToeView(this);
+        ticView.game = ticGame;
+        ticView.listener = this::onTicCell;
+        ticLayout.addView(ticView, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+        LinearLayout buttons = new LinearLayout(this);
+        buttons.setOrientation(LinearLayout.HORIZONTAL);
+        buttons.setPadding(0, dp(16), 0, 0);
+        Button menuBtn = pillButton("All Games", new int[]{Color.parseColor("#7C3AED"),
+                Color.parseColor("#4C1D95")}, Color.WHITE);
+        menuBtn.setOnClickListener(v -> showHome());
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        blp.setMargins(0, 0, dp(6), 0);
+        buttons.addView(menuBtn, blp);
+        Button newBtn = pillButton("New Round", new int[]{Color.parseColor("#F472B6"),
+                Color.parseColor("#9D174D")}, Color.WHITE);
+        newBtn.setOnClickListener(v -> newTicRound());
+        LinearLayout.LayoutParams nlp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        nlp.setMargins(dp(6), 0, 0, 0);
+        buttons.addView(newBtn, nlp);
+        ticLayout.addView(buttons);
+    }
+
+    private TextView ticScoreCard(LinearLayout row, String name, String color) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setGravity(Gravity.CENTER);
+        card.setPadding(dp(8), dp(12), dp(8), dp(12));
+        card.setBackground(cardBg(new int[]{Color.parseColor("#4C2A9E"),
+                Color.parseColor("#2A1458")}, 24, Color.argb(45, 255, 255, 255), 1));
+        TextView nameView = label(name, 14, Color.WHITE, true);
+        nameView.setGravity(Gravity.CENTER);
+        card.addView(nameView);
+        TextView num = label("0", 28, Color.parseColor(color), true);
+        num.setGravity(Gravity.CENTER);
+        card.addView(num);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,
+                LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        lp.setMargins(dp(4), 0, dp(4), 0);
+        row.addView(card, lp);
+        return num;
+    }
+
+    private void startCrossDot(boolean vsCpu) {
+        closeTransport();
+        ticVsCpu = vsCpu;
+        ticScoreX = 0; ticScoreO = 0; ticDraws = 0;
+        ticStarter = TicTacToe.CROSS;
+        if (homeScroll != null) homeScroll.setVisibility(View.GONE);
+        menuScroll.setVisibility(View.GONE);
+        gameLayout.setVisibility(View.GONE);
+        ticLayout.setVisibility(View.VISIBLE);
+        newTicRound();
+    }
+
+    private void newTicRound() {
+        ticGame.reset(ticStarter);
+        ticStarter = 3 - ticStarter;
+        updateTicHud();
+        ticView.invalidate();
+        maybeTicCpu();
+    }
+
+    private void updateTicHud() {
+        ticScoreXView.setText(String.valueOf(ticScoreX));
+        ticScoreOView.setText(String.valueOf(ticScoreO));
+        ticDrawView.setText(String.valueOf(ticDraws));
+        if (ticGame.winner != TicTacToe.EMPTY) {
+            ticPill.setText(ticVsCpu
+                    ? (ticGame.winner == TicTacToe.CROSS ? "You win!" : "Computer wins!")
+                    : (ticGame.winner == TicTacToe.CROSS ? "Cross wins!" : "Dot wins!"));
+        } else if (ticGame.draw) {
+            ticPill.setText("Draw!");
+        } else {
+            ticPill.setText(ticVsCpu
+                    ? (ticGame.turn == TicTacToe.CROSS ? "Your turn — Cross" : "Computer is thinking...")
+                    : (ticGame.turn == TicTacToe.CROSS ? "Cross turn" : "Dot turn"));
+        }
+    }
+
+    private void onTicCell(int cell) {
+        if (ticVsCpu && ticGame.turn != TicTacToe.CROSS) return;
+        if (!ticGame.play(cell)) return;
+        afterTicMove();
+    }
+
+    private void afterTicMove() {
+        if (ticGame.winner == TicTacToe.CROSS) ticScoreX++;
+        else if (ticGame.winner == TicTacToe.DOT) ticScoreO++;
+        else if (ticGame.draw) ticDraws++;
+        updateTicHud();
+        ticView.invalidate();
+        maybeTicCpu();
+    }
+
+    private void maybeTicCpu() {
+        if (!ticVsCpu || ticGame.turn != TicTacToe.DOT
+                || ticGame.winner != TicTacToe.EMPTY || ticGame.draw) return;
+        ui.postDelayed(() -> {
+            if (ticLayout.getVisibility() != View.VISIBLE) return;
+            int cell = ticGame.computerMove(TicTacToe.DOT, random);
+            if (cell >= 0 && ticGame.play(cell)) afterTicMove();
+        }, 550);
+    }
 
     private void chooseLocalPlayers() {
         new AlertDialog.Builder(this)
@@ -519,15 +713,29 @@ public class MainActivity extends Activity implements GameView.Listener {
                 .show();
     }
 
+    private void showHome() {
+        closeTransport();
+        physicsRunning = false;
+        loopGeneration++;
+        if (homeScroll != null) homeScroll.setVisibility(View.VISIBLE);
+        menuScroll.setVisibility(View.GONE);
+        gameLayout.setVisibility(View.GONE);
+        if (ticLayout != null) ticLayout.setVisibility(View.GONE);
+    }
+
     private void showMenu() {
+        if (homeScroll != null) homeScroll.setVisibility(View.GONE);
         menuScroll.setVisibility(View.VISIBLE);
         gameLayout.setVisibility(View.GONE);
+        if (ticLayout != null) ticLayout.setVisibility(View.GONE);
         physicsRunning = false;
     }
 
     private void showGame() {
+        if (homeScroll != null) homeScroll.setVisibility(View.GONE);
         menuScroll.setVisibility(View.GONE);
         gameLayout.setVisibility(View.VISIBLE);
+        if (ticLayout != null) ticLayout.setVisibility(View.GONE);
         winnerShown = false;
         updateHud();
         gameView.syncStrikerFromEngine();
@@ -666,6 +874,8 @@ public class MainActivity extends Activity implements GameView.Listener {
                         + "P2+P4 black) and share one team score. On one phone the "
                         + "board turns to each player; on separate phones every "
                         + "player sees their own side at the bottom.\n\n"
+                        + "Cross & Dot: tap a box to place your cross or dot. "
+                        + "First to make a line of three wins the round.\n\n"
                         + "Shooting: slide the striker left or right with your finger "
                         + "or the Striker position slider, then pull back anywhere on "
                         + "the board and release. Pull further for a harder shot.")

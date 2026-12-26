@@ -1,12 +1,18 @@
-# Carrom Board — Android (2 / 3 / 4 Players, Wi-Fi / Bluetooth)
+# Nova Game — Android (Carrom + Cross & Dot)
 
-Native Android app (Java, no libraries). APK: `CarromBoard.apk` (v3.0)
+Native Android app (Java, no libraries). APK: `NovaGame.apk` (v3.1)
 Modern deep-purple UI from the supplied design, total English, a little
 3D-look mascot character, player avatars (boy / girl / robot), realistic
 wood board (design colours), clearly white vs black glossy coins, score
 cards, turn pill and a Striker position slider.
 
-## Modes
+Two games in one app. The first screen asks which game to play.
+
+## Cross & Dot
+2 players on one phone, or play vs the computer. Make a line of
+three crosses or dots to win the round; scores are kept.
+
+## Carrom modes
 - **Play vs Computer**
 - **2 Players, One Phone** and **3 or 4 Players, One Phone**
   (board turns to each player; 3P = everyone for themselves, any coin
