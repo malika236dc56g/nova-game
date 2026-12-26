@@ -23,7 +23,7 @@ public class GameView extends View {
 
     public Engine engine;
     public Listener listener;
-    public boolean flip = false;
+    public int viewPlayer = 1; // whose side is at the bottom of the screen
 
     public boolean remoteAimActive = false;
     public double remoteAimX, remoteAimAngle, remoteAimPower;
@@ -67,28 +67,68 @@ public class GameView extends View {
         offsetY = (getHeight() - 1000 * scale) / 2f;
     }
 
+    // Board rotation: the viewing player's baseline is always at the bottom.
+    // P1 bottom, P2 right, P3 top, P4 left (logical board coordinates).
+    private double viewX(double x, double y) {
+        switch (viewPlayer) {
+            case 2: return 1000 - y;
+            case 3: return 1000 - x;
+            case 4: return y;
+            default: return x;
+        }
+    }
+
+    private double viewY(double x, double y) {
+        switch (viewPlayer) {
+            case 2: return x;
+            case 3: return 1000 - y;
+            case 4: return 1000 - x;
+            default: return y;
+        }
+    }
+
     private float sx(double logicalX) {
-        double x = flip ? 1000 - logicalX : logicalX;
-        return offsetX + (float) x * scale;
+        return sx(logicalX, 0);
+    }
+
+    private float sx(double logicalX, double logicalY) {
+        return offsetX + (float) viewX(logicalX, logicalY) * scale;
     }
 
     private float sy(double logicalY) {
-        double y = flip ? 1000 - logicalY : logicalY;
-        return offsetY + (float) y * scale;
+        return sy(0, logicalY);
     }
 
-    private double lx(float screenX) {
-        double x = (screenX - offsetX) / scale;
-        return flip ? 1000 - x : x;
+    private float sy(double logicalX, double logicalY) {
+        return offsetY + (float) viewY(logicalX, logicalY) * scale;
     }
 
-    private double ly(float screenY) {
-        double y = (screenY - offsetY) / scale;
-        return flip ? 1000 - y : y;
+    private double lx(float screenX, float screenY) {
+        double vx = (screenX - offsetX) / scale;
+        double vy = (screenY - offsetY) / scale;
+        switch (viewPlayer) {
+            case 2: return vy;
+            case 3: return 1000 - vx;
+            case 4: return 1000 - vy;
+            default: return vx;
+        }
+    }
+
+    private double ly(float screenX, float screenY) {
+        double vx = (screenX - offsetX) / scale;
+        double vy = (screenY - offsetY) / scale;
+        switch (viewPlayer) {
+            case 2: return 1000 - vx;
+            case 3: return 1000 - vy;
+            case 4: return vx;
+            default: return vy;
+        }
     }
 
     public void syncStrikerFromEngine() {
-        if (engine != null) strikerX = engine.striker.x;
+        if (engine == null) return;
+        strikerX = (engine.turn % 2 == 1) ? engine.striker.x : engine.striker.y;
+        strikerX = Math.max(Engine.BASE_X_MIN, Math.min(Engine.BASE_X_MAX, strikerX));
     }
 
     public double getStrikerX() { return strikerX; }
@@ -99,8 +139,8 @@ public class GameView extends View {
     }
 
     private RectF rect(double x1, double y1, double x2, double y2) {
-        float l = Math.min(sx(x1), sx(x2)), r = Math.max(sx(x1), sx(x2));
-        float t = Math.min(sy(y1), sy(y2)), b = Math.max(sy(y1), sy(y2));
+        float l = Math.min(sx(x1, y1), sx(x2, y2)), r = Math.max(sx(x1, y1), sx(x2, y2));
+        float t = Math.min(sy(x1, y1), sy(x2, y2)), b = Math.max(sy(x1, y1), sy(x2, y2));
         return new RectF(l, t, r, b);
     }
 
@@ -131,8 +171,8 @@ public class GameView extends View {
         paint.setStyle(Paint.Style.FILL);
         paint.setAlpha(255);
         paint.setShader(new LinearGradient(surface.left, surface.top, surface.left, surface.bottom,
-                new int[]{Color.parseColor("#FBECC4"), Color.parseColor("#F6D99B"),
-                        Color.parseColor("#EFC987")}, null, Shader.TileMode.CLAMP));
+                new int[]{Color.parseColor("#F7DEAC"), Color.parseColor("#F0CD8E"),
+                        Color.parseColor("#E7BE77")}, null, Shader.TileMode.CLAMP));
         canvas.drawRoundRect(surface, 26 * scale, 26 * scale, paint);
         paint.setShader(null);
 
@@ -141,8 +181,9 @@ public class GameView extends View {
         for (float[] g : grain) {
             paint.setColor(Color.argb((int) g[3], 146, 96, 44));
             paint.setStrokeWidth(2.2f * scale);
-            float y = sy(g[0]);
-            canvas.drawLine(sx(g[1]), y, sx(Math.min(930, g[1] + g[2])), y + 3 * scale, paint);
+            canvas.drawLine(sx(g[1], g[0]), sy(g[1], g[0]),
+                    sx(Math.min(930, g[1] + g[2]), g[0] + 3),
+                    sy(Math.min(930, g[1] + g[2]), g[0] + 3), paint);
         }
 
         // inner border
@@ -154,11 +195,11 @@ public class GameView extends View {
         // centre circles
         paint.setStrokeWidth(3.5f * scale);
         paint.setColor(Color.parseColor("#9C4A2F"));
-        canvas.drawCircle(sx(500), sy(500), 152 * scale, paint);
-        canvas.drawCircle(sx(500), sy(500), 48 * scale, paint);
+        canvas.drawCircle(sx(500, 500), sy(500, 500), 152 * scale, paint);
+        canvas.drawCircle(sx(500, 500), sy(500, 500), 48 * scale, paint);
         paint.setStyle(Paint.Style.FILL);
         paint.setColor(Color.parseColor("#C62828"));
-        canvas.drawCircle(sx(500), sy(500), 11 * scale, paint);
+        canvas.drawCircle(sx(500, 500), sy(500, 500), 11 * scale, paint);
 
         // diagonal guide lines
         paint.setStyle(Paint.Style.STROKE);
@@ -166,7 +207,7 @@ public class GameView extends View {
         paint.setStrokeWidth(4 * scale);
         double[][] diag = {{275, 275, 150, 150}, {725, 275, 850, 150},
                 {275, 725, 150, 850}, {725, 725, 850, 850}};
-        for (double[] d : diag) canvas.drawLine(sx(d[0]), sy(d[1]), sx(d[2]), sy(d[3]), paint);
+        for (double[] d : diag) canvas.drawLine(sx(d[0], d[1]), sy(d[0], d[1]), sx(d[2], d[3]), sy(d[2], d[3]), paint);
 
         // baselines (all four sides, double line + red end discs)
         drawBaseline(canvas, Engine.BASE_Y1, true);
@@ -177,7 +218,7 @@ public class GameView extends View {
         // pockets: deep hole with gold rim
         double[][] pockets = {{78, 78}, {922, 78}, {78, 922}, {922, 922}};
         for (double[] p : pockets) {
-            float cx = sx(p[0]), cy = sy(p[1]);
+            float cx = sx(p[0], p[1]), cy = sy(p[0], p[1]);
             paint.setStyle(Paint.Style.FILL);
             paint.setAlpha(255);
             paint.setShader(new RadialGradient(cx - 14 * scale, cy - 14 * scale, 58 * scale,
@@ -197,10 +238,11 @@ public class GameView extends View {
         // aim guide
         if (engine.phase == Engine.PHASE_AIM) {
             if (aiming && aimPower > 0.03) {
-                drawAim(canvas, strikerX, engine.baseY(engine.turn), aimAngle, aimPower);
+                double[] from = Engine.strikerPos(engine.turn, strikerX);
+                drawAim(canvas, from[0], from[1], aimAngle, aimPower);
             } else if (remoteAimActive) {
-                drawAim(canvas, remoteAimX, engine.baseY(engine.turn),
-                        remoteAimAngle, remoteAimPower);
+                double[] from = Engine.strikerPos(engine.turn, remoteAimX);
+                drawAim(canvas, from[0], from[1], remoteAimAngle, remoteAimPower);
             }
         }
 
@@ -211,9 +253,9 @@ public class GameView extends View {
 
         // striker: glossy blue disc
         if (engine.striker.active) {
-            double drawX = (engine.phase == Engine.PHASE_AIM) ? strikerX : engine.striker.x;
-            double drawY = (engine.phase == Engine.PHASE_AIM)
-                    ? engine.baseY(engine.turn) : engine.striker.y;
+            double[] aimPos = Engine.strikerPos(engine.turn, strikerX);
+            double drawX = (engine.phase == Engine.PHASE_AIM) ? aimPos[0] : engine.striker.x;
+            double drawY = (engine.phase == Engine.PHASE_AIM) ? aimPos[1] : engine.striker.y;
             drawDisc(canvas, drawX, drawY, Engine.STRIKER_R,
                     Color.parseColor("#A5E3FF"), Color.parseColor("#0EA5E9"),
                     Color.parseColor("#075985"), Color.WHITE);
@@ -242,13 +284,17 @@ public class GameView extends View {
         paint.setStrokeWidth(3.5f * scale);
         paint.setColor(Color.parseColor("#7A4A26"));
         if (horizontal) {
-            canvas.drawLine(sx(Engine.BASE_X_MIN), sy(pos - 26), sx(Engine.BASE_X_MAX), sy(pos - 26), paint);
-            canvas.drawLine(sx(Engine.BASE_X_MIN), sy(pos + 26), sx(Engine.BASE_X_MAX), sy(pos + 26), paint);
+            canvas.drawLine(sx(Engine.BASE_X_MIN, pos - 26), sy(Engine.BASE_X_MIN, pos - 26),
+                    sx(Engine.BASE_X_MAX, pos - 26), sy(Engine.BASE_X_MAX, pos - 26), paint);
+            canvas.drawLine(sx(Engine.BASE_X_MIN, pos + 26), sy(Engine.BASE_X_MIN, pos + 26),
+                    sx(Engine.BASE_X_MAX, pos + 26), sy(Engine.BASE_X_MAX, pos + 26), paint);
             drawBaseRing(canvas, Engine.BASE_X_MIN, pos);
             drawBaseRing(canvas, Engine.BASE_X_MAX, pos);
         } else {
-            canvas.drawLine(sx(pos - 26), sy(Engine.BASE_X_MIN), sx(pos - 26), sy(Engine.BASE_X_MAX), paint);
-            canvas.drawLine(sx(pos + 26), sy(Engine.BASE_X_MIN), sx(pos + 26), sy(Engine.BASE_X_MAX), paint);
+            canvas.drawLine(sx(pos - 26, Engine.BASE_X_MIN), sy(pos - 26, Engine.BASE_X_MIN),
+                    sx(pos - 26, Engine.BASE_X_MAX), sy(pos - 26, Engine.BASE_X_MAX), paint);
+            canvas.drawLine(sx(pos + 26, Engine.BASE_X_MIN), sy(pos + 26, Engine.BASE_X_MIN),
+                    sx(pos + 26, Engine.BASE_X_MAX), sy(pos + 26, Engine.BASE_X_MAX), paint);
             drawBaseRing(canvas, pos, Engine.BASE_X_MIN);
             drawBaseRing(canvas, pos, Engine.BASE_X_MAX);
         }
@@ -258,22 +304,22 @@ public class GameView extends View {
         paint.setShader(null);
         paint.setAlpha(255);
         paint.setStyle(Paint.Style.FILL);
-        paint.setColor(Color.parseColor("#F6D99B"));
-        canvas.drawCircle(sx(x), sy(y), 30 * scale, paint);
+        paint.setColor(Color.parseColor("#F0CD8E"));
+        canvas.drawCircle(sx(x, y), sy(x, y), 30 * scale, paint);
         paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeWidth(6 * scale);
         paint.setColor(Color.parseColor("#C62828"));
-        canvas.drawCircle(sx(x), sy(y), 27 * scale, paint);
+        canvas.drawCircle(sx(x, y), sy(x, y), 27 * scale, paint);
         paint.setStrokeWidth(3.5f * scale);
-        canvas.drawCircle(sx(x), sy(y), 14 * scale, paint);
+        canvas.drawCircle(sx(x, y), sy(x, y), 14 * scale, paint);
         paint.setStyle(Paint.Style.FILL);
-        canvas.drawCircle(sx(x), sy(y), 5 * scale, paint);
+        canvas.drawCircle(sx(x, y), sy(x, y), 5 * scale, paint);
     }
 
     /** Realistic glossy disc: shadow, radial body, engraved rings, highlight. */
     private void drawDisc(Canvas canvas, double x, double y, double r,
                           int light, int mid, int dark, int ring) {
-        float cx = sx(x), cy = sy(y), rad = (float) r * scale;
+        float cx = sx(x, y), cy = sy(x, y), rad = (float) r * scale;
         paint.setShader(null);
         paint.setStyle(Paint.Style.FILL);
         paint.setColor(Color.argb(80, 60, 30, 5));
@@ -326,29 +372,29 @@ public class GameView extends View {
             double py = fromY + Math.sin(angle) * len * t;
             float rad = (float) (9 - t * 3.5) * scale;
             paint.setColor(Color.argb(235, 21, 101, 192));
-            canvas.drawCircle(sx(px), sy(py), Math.max(rad, 3.5f * scale), paint);
+            canvas.drawCircle(sx(px, py), sy(px, py), Math.max(rad, 3.5f * scale), paint);
             paint.setColor(Color.argb(160, 255, 255, 255));
-            canvas.drawCircle(sx(px) - rad * 0.3f, sy(py) - rad * 0.3f, rad * 0.35f, paint);
+            canvas.drawCircle(sx(px, py) - rad * 0.3f, sy(px, py) - rad * 0.3f, rad * 0.35f, paint);
         }
         double ex = fromX + Math.cos(angle) * len;
         double ey = fromY + Math.sin(angle) * len;
         paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeWidth(4 * scale);
         paint.setColor(Color.parseColor("#1565C0"));
-        canvas.drawCircle(sx(ex), sy(ey), 17 * scale, paint);
+        canvas.drawCircle(sx(ex, ey), sy(ex, ey), 17 * scale, paint);
     }
 
     @Override
     public boolean onTouchEvent(MotionEvent ev) {
         if (engine == null || listener == null) return true;
         computeTransform();
-        double touchLX = lx(ev.getX());
-        double touchLY = ly(ev.getY());
+        double touchLX = lx(ev.getX(), ev.getY());
+        double touchLY = ly(ev.getX(), ev.getY());
         switch (ev.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
                 if (!listener.canShoot()) return true;
-                double baseY = engine.baseY(engine.turn);
-                if (Math.hypot(touchLX - strikerX, touchLY - baseY) < 115) {
+                double[] sp = Engine.strikerPos(engine.turn, strikerX);
+                if (Math.hypot(touchLX - sp[0], touchLY - sp[1]) < 115) {
                     movingStriker = true;
                     aiming = false;
                 } else {
@@ -361,8 +407,9 @@ public class GameView extends View {
                 return true;
             case MotionEvent.ACTION_MOVE:
                 if (movingStriker) {
+                    double along = (engine.turn % 2 == 1) ? touchLX : touchLY;
                     strikerX = Math.max(Engine.BASE_X_MIN,
-                            Math.min(Engine.BASE_X_MAX, touchLX));
+                            Math.min(Engine.BASE_X_MAX, along));
                     listener.onStrikerMoved(strikerX);
                     invalidate();
                 } else if (aiming) {

@@ -40,9 +40,12 @@ public class Engine {
     public int turn = 1;
     public int score1 = 0;
     public int score2 = 0;
+    public int score3 = 0; // 3-player mode: individual scores
     public int phase = PHASE_AIM;
     public int queenPending = 0; // player who must cover queen on next shot
-    public int winner = 0;
+    public int winner = 0; // winning team: 1 = white, 2 = black
+    public int numPlayers = 2;
+    public int connectedCount = 1; // network: phones in the room (host sets this)
     public String message = "Player 1 to play";
 
     private final List<Integer> pocketedThisShot = new ArrayList<>();
@@ -52,6 +55,11 @@ public class Engine {
     private boolean queenPocketedThisShot = false;
 
     public Engine() { reset(); }
+
+    public void reset(int players) {
+        numPlayers = (players == 3 || players == 4) ? players : 2;
+        reset();
+    }
 
     public void reset() {
         coins.clear();
@@ -69,21 +77,52 @@ public class Engine {
             int type = (i % 2 == 0) ? BLACK : WHITE;
             coins.add(new Coin(id++, type, 500 + 110 * Math.cos(a), 500 + 110 * Math.sin(a)));
         }
-        turn = 1; score1 = 0; score2 = 0; phase = PHASE_AIM;
+        turn = 1; score1 = 0; score2 = 0; score3 = 0; phase = PHASE_AIM;
         queenPending = 0; winner = 0;
         pocketedOwnTotal1 = 0; pocketedOwnTotal2 = 0;
         message = "Player 1 to play";
         placeStriker(500);
     }
 
-    public double baseY(int player) { return player == 1 ? BASE_Y1 : BASE_Y2; }
-    public int ownType(int player) { return player == 1 ? WHITE : BLACK; }
+    /** 2P/4P: team 1 = white (P1 & P3), team 2 = black (P2 & P4).
+     *  3P: everyone plays for themselves, team = player number. */
+    public int team(int player) {
+        if (numPlayers == 3) return player;
+        return (player % 2 == 1) ? 1 : 2;
+    }
 
-    public void placeStriker(double x) {
+    public int scoreOf(int team) {
+        return team == 1 ? score1 : team == 2 ? score2 : score3;
+    }
+
+    private void addScore(int team, int delta) {
+        if (team == 1) score1 = Math.max(0, score1 + delta);
+        else if (team == 2) score2 = Math.max(0, score2 + delta);
+        else score3 = Math.max(0, score3 + delta);
+    }
+    public int ownType(int player) { return team(player) == 1 ? WHITE : BLACK; }
+    public int nextPlayer(int player) { return player % numPlayers + 1; }
+
+    /**
+     * Striker centre for a player at baseline position s (275..725).
+     * P1 bottom, P2 right, P3 top, P4 left.
+     */
+    public static double[] strikerPos(int player, double s) {
+        double v = clamp(s, BASE_X_MIN, BASE_X_MAX);
+        switch (player) {
+            case 2: return new double[]{BASE_Y1, v};
+            case 3: return new double[]{v, BASE_Y2};
+            case 4: return new double[]{BASE_Y2, v};
+            default: return new double[]{v, BASE_Y1};
+        }
+    }
+
+    public void placeStriker(double s) {
         striker.active = true;
         striker.vx = 0; striker.vy = 0;
-        striker.x = clamp(x, BASE_X_MIN, BASE_X_MAX);
-        striker.y = baseY(turn);
+        double[] pos = strikerPos(turn, s);
+        striker.x = pos[0];
+        striker.y = pos[1];
     }
 
     public boolean shoot(double strikerX, double angle, double power) {
@@ -225,11 +264,15 @@ public class Engine {
 
     private void resolveShot() {
         int shooter = turn;
-        int other = shooter == 1 ? 2 : 1;
+        int shooterTeam = team(shooter);
+        int other = nextPlayer(shooter);
+        int otherTeam = numPlayers == 3 ? 0 : 3 - shooterTeam;
         int own = ownType(shooter);
         int ownPocketed = 0, oppPocketed = 0;
         for (int t : pocketedThisShot) {
-            if (t == own) ownPocketed++;
+            if (numPlayers == 3) {
+                if (t != QUEEN) ownPocketed++; // 3P: any coin scores for the shooter
+            } else if (t == own) ownPocketed++;
             else if (t != QUEEN) oppPocketed++;
         }
         StringBuilder msg = new StringBuilder();
@@ -237,32 +280,32 @@ public class Engine {
 
         if (strikerPocketed) {
             // Foul: -10, own coins from this shot come back, turn passes.
-            if (shooter == 1) score1 = Math.max(0, score1 - 10);
-            else score2 = Math.max(0, score2 - 10);
-            for (int i = 0; i < ownPocketed; i++) respawnCoin(own);
+            addScore(shooterTeam, -10);
+            if (numPlayers == 3) {
+                for (int t : pocketedThisShot) if (t != QUEEN) respawnCoin(t);
+            } else {
+                for (int i = 0; i < ownPocketed; i++) respawnCoin(own);
+            }
             if (queenPocketedThisShot) { respawnCoin(QUEEN); queenPending = 0; }
             if (oppPocketed > 0) {
-                if (other == 1) { score1 += oppPocketed * 10; pocketedOwnTotal1 += oppPocketed; }
-                else { score2 += oppPocketed * 10; pocketedOwnTotal2 += oppPocketed; }
+                addScore(otherTeam, oppPocketed * 10);
             }
             msg.append("Foul! Striker pocketed, -10. ");
             turn = other;
         } else {
             if (ownPocketed > 0) {
-                if (shooter == 1) { score1 += ownPocketed * 10; pocketedOwnTotal1 += ownPocketed; }
-                else { score2 += ownPocketed * 10; pocketedOwnTotal2 += ownPocketed; }
+                addScore(shooterTeam, ownPocketed * 10);
                 keepTurn = true;
                 msg.append("Coin pocketed! +").append(ownPocketed * 10).append(" ");
             }
             if (oppPocketed > 0) {
-                if (other == 1) { score1 += oppPocketed * 10; pocketedOwnTotal1 += oppPocketed; }
-                else { score2 += oppPocketed * 10; pocketedOwnTotal2 += oppPocketed; }
+                addScore(otherTeam, oppPocketed * 10);
                 msg.append("Opponent coin pocketed, opponent +").append(oppPocketed * 10).append(" ");
             }
             // Queen handling
             if (queenPocketedThisShot) {
                 if (ownPocketed > 0) {
-                    if (shooter == 1) score1 += 30; else score2 += 30;
+                    addScore(shooterTeam, 30);
                     queenPending = 0;
                     msg.append("Queen covered! +30 ");
                 } else {
@@ -272,7 +315,7 @@ public class Engine {
                 }
             } else if (queenPending == shooter) {
                 if (ownPocketed > 0) {
-                    if (shooter == 1) score1 += 30; else score2 += 30;
+                    addScore(shooterTeam, 30);
                     queenPending = 0;
                     msg.append("Queen covered! +30 ");
                 } else {
@@ -284,11 +327,25 @@ public class Engine {
             if (!keepTurn) turn = other;
         }
 
-        boolean finished = countActive(WHITE) == 0 || countActive(BLACK) == 0;
+        boolean finished = numPlayers == 3
+                ? (countActive(WHITE) == 0 && countActive(BLACK) == 0)
+                : (countActive(WHITE) == 0 || countActive(BLACK) == 0);
         if (finished && queenPending == 0) {
             phase = PHASE_OVER;
-            winner = score1 == score2 ? 0 : (score1 > score2 ? 1 : 2);
-            msg.append(winner == 0 ? "Match drawn!" : ("Player " + winner + " wins the match!"));
+            if (numPlayers == 3) {
+                int best = Math.max(score1, Math.max(score2, score3));
+                int leaders = (score1 == best ? 1 : 0) + (score2 == best ? 1 : 0)
+                        + (score3 == best ? 1 : 0);
+                winner = leaders > 1 ? 0
+                        : (score1 == best ? 1 : score2 == best ? 2 : 3);
+            } else {
+                winner = score1 == score2 ? 0 : (score1 > score2 ? 1 : 2);
+            }
+            msg.append(winner == 0 ? "Match drawn!"
+                    : numPlayers == 4
+                            ? ((winner == 1 ? "White team (P1+P3)" : "Black team (P2+P4)")
+                                    + " wins the match!")
+                            : ("Player " + winner + " wins the match!"));
             message = msg.toString();
             striker.active = false;
             return;
@@ -304,7 +361,9 @@ public class Engine {
     public String encode() {
         StringBuilder sb = new StringBuilder("STATE ");
         sb.append(turn).append(' ').append(score1).append(' ').append(score2).append(' ')
-          .append(phase).append(' ').append(queenPending).append(' ').append(winner).append(' ');
+          .append(score3).append(' ')
+          .append(phase).append(' ').append(queenPending).append(' ').append(winner).append(' ')
+          .append(numPlayers).append(' ').append(connectedCount).append(' ');
         sb.append(fmt(striker.x)).append(' ').append(fmt(striker.y)).append(' ')
           .append(striker.active ? 1 : 0).append(' ');
         for (Coin c : coins) {
@@ -321,23 +380,23 @@ public class Engine {
     }
 
     public void decode(String line) {
-        // STATE turn s1 s2 phase queenPending winner sx sy sActive coins... message
-        String[] parts = line.split(" ", 11);
-        if (parts.length < 10) return;
+        // STATE turn s1 s2 s3 phase queenPending winner numPlayers connected sx sy sActive coins message
+        String[] parts = line.split(" ", 14);
+        if (parts.length < 13) return;
         turn = Integer.parseInt(parts[1]);
         score1 = Integer.parseInt(parts[2]);
         score2 = Integer.parseInt(parts[3]);
-        phase = Integer.parseInt(parts[4]);
-        queenPending = Integer.parseInt(parts[5]);
-        winner = Integer.parseInt(parts[6]);
-        striker.x = Double.parseDouble(parts[7]);
-        striker.y = Double.parseDouble(parts[8]);
-        striker.active = "1".equals(parts[9].split(";")[0]) && parts[9].length() == 1;
-        // parts[9] actually holds strikerActive only when message split works; coins follow
-        // Re-parse robustly:
+        score3 = Integer.parseInt(parts[4]);
+        phase = Integer.parseInt(parts[5]);
+        queenPending = Integer.parseInt(parts[6]);
+        winner = Integer.parseInt(parts[7]);
+        numPlayers = Integer.parseInt(parts[8]);
+        connectedCount = Integer.parseInt(parts[9]);
+        striker.x = Double.parseDouble(parts[10]);
+        striker.y = Double.parseDouble(parts[11]);
         String[] toks = line.split(" ");
-        striker.active = "1".equals(toks[9]);
-        String coinPart = toks[10];
+        striker.active = "1".equals(toks[12]);
+        String coinPart = toks[13];
         coins.clear();
         for (String entry : coinPart.split(";")) {
             if (entry.isEmpty()) continue;
@@ -348,8 +407,8 @@ public class Engine {
             coins.add(c);
         }
         StringBuilder m = new StringBuilder();
-        for (int i = 11; i < toks.length; i++) {
-            if (i > 11) m.append(' ');
+        for (int i = 14; i < toks.length; i++) {
+            if (i > 14) m.append(' ');
             m.append(toks[i]);
         }
         if (m.length() > 0) message = m.toString();

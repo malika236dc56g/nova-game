@@ -25,6 +25,8 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.RadioButton;
+import android.widget.RadioGroup;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -53,6 +55,7 @@ public class MainActivity extends Activity implements GameView.Listener {
     private static final int MODE_CPU = 1;
     private static final int MODE_HOST = 2;
     private static final int MODE_GUEST = 3;
+    private static final int MODE_LOCAL4 = 4;
     private static final int PORT = 7777;
     private static final UUID BT_UUID_REAL = UUID.fromString("8f3a2b10-5c4d-4e6f-9a1b-c0ffee000001");
 
@@ -66,24 +69,34 @@ public class MainActivity extends Activity implements GameView.Listener {
 
     private int mode = MODE_LOCAL;
     private int myPlayer = 1;
+    private int playersWanted = 2;
+    private String roomName = "Carrom Room";
+    private String guestRoomName = "Carrom Room";
     private boolean connected = false;
     private boolean waitingForPeer = false;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final Random random = new Random();
 
-    // transport
-    private Socket wifiSocket;
+    // transport: host keeps one Conn per guest phone (up to 3 guests = 4 players)
     private ServerSocket serverSocket;
-    private BluetoothSocket btSocket;
     private BluetoothServerSocket btServer;
-    private BufferedReader in;
-    private BufferedWriter out;
-    private Thread readerThread;
     private volatile boolean transportOpen = false;
-    private final java.util.concurrent.BlockingQueue<String> writeQueue =
-            new java.util.concurrent.LinkedBlockingQueue<>();
-    private Thread writerThread;
+
+    private static class Conn {
+        int player; // assigned player number (host side); 0 on the guest side
+        BufferedReader in;
+        BufferedWriter out;
+        Socket wifi;
+        BluetoothSocket bt;
+        volatile boolean open = true;
+        final java.util.concurrent.BlockingQueue<String> queue =
+                new java.util.concurrent.LinkedBlockingQueue<>();
+        Thread writer;
+    }
+
+    private final List<Conn> conns =
+            java.util.Collections.synchronizedList(new ArrayList<>());
     private int loopGeneration = 0;
     private long lastAimSent = 0;
     private int tickCount = 0;
@@ -179,7 +192,26 @@ public class MainActivity extends Activity implements GameView.Listener {
         return b;
     }
 
-    private LinearLayout scoreCard(int player) {
+    private LinearLayout scoreRow;
+    private final List<LinearLayout> scoreCards = new ArrayList<>();
+    private final List<TextView> nameViews = new ArrayList<>();
+    private final List<TextView> scoreNums = new ArrayList<>();
+    private final List<CharacterView> avatarViews = new ArrayList<>();
+    private int builtCardCount = 0;
+
+    private void buildScoreCards(int count) {
+        if (scoreRow == null || builtCardCount == count) return;
+        builtCardCount = count;
+        scoreRow.removeAllViews();
+        scoreCards.clear(); nameViews.clear(); scoreNums.clear(); avatarViews.clear();
+        for (int i = 1; i <= count; i++) {
+            LinearLayout card = scoreCard(i, count);
+            scoreCards.add(card);
+            scoreRow.addView(card);
+        }
+    }
+
+    private LinearLayout scoreCard(int player, int total) {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.HORIZONTAL);
         card.setGravity(Gravity.CENTER_VERTICAL);
@@ -187,35 +219,38 @@ public class MainActivity extends Activity implements GameView.Listener {
         card.setElevation(dp(7));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        lp.setMargins(player == 1 ? 0 : dp(6), 0, player == 1 ? dp(6) : 0, 0);
+        lp.setMargins(player == 1 ? 0 : dp(5), 0, player == total ? 0 : dp(5), 0);
         card.setLayoutParams(lp);
+        if (total == 3) card.setPadding(dp(10), dp(10), dp(8), dp(10));
 
-        CharacterView avatar = new CharacterView(this, player == 1 ? 0 : 1);
+        CharacterView avatar = new CharacterView(this, player == 2 ? 1 : 0);
         avatar.headOnly = true;
-        avatar.setLayoutParams(new LinearLayout.LayoutParams(dp(52), dp(52)));
+        int avatarSize = total == 3 ? 40 : 52;
+        avatar.setLayoutParams(new LinearLayout.LayoutParams(dp(avatarSize), dp(avatarSize)));
         card.addView(avatar);
-        if (player == 1) avatar1 = avatar; else avatar2 = avatar;
+        avatarViews.add(avatar);
 
         LinearLayout texts = new LinearLayout(this);
         texts.setOrientation(LinearLayout.VERTICAL);
         texts.setPadding(dp(10), 0, 0, 0);
-        TextView name = label("", 16, Color.WHITE, true);
+        TextView name = label("", total == 3 ? 13.5f : 16, Color.WHITE, true);
+        nameViews.add(name);
         texts.addView(name);
         LinearLayout scoreRow = new LinearLayout(this);
         scoreRow.setOrientation(LinearLayout.HORIZONTAL);
         scoreRow.setGravity(Gravity.BOTTOM);
-        TextView num = label("0", 30, Color.parseColor("#FFC24B"), true);
+        TextView num = label("0", total == 3 ? 24 : 30, Color.parseColor("#FFC24B"), true);
+        scoreNums.add(num);
         scoreRow.addView(num);
         TextView pts = label(" points", 12.5f, Color.parseColor("#C4B5FD"), false);
         pts.setPadding(0, 0, 0, dp(6));
         scoreRow.addView(pts);
         texts.addView(scoreRow);
-        TextView coins = label(player == 1 ? "White coins" : "Black coins",
+        TextView coins = label(total == 3 ? "Any coin"
+                        : player == 1 ? "White coins" : "Black coins",
                 11.5f, Color.parseColor("#A78BFA"), false);
         texts.addView(coins);
         card.addView(texts);
-        if (player == 1) { name1 = name; scoreNum1 = num; }
-        else { name2 = name; scoreNum2 = num; }
         return card;
     }
 
@@ -246,10 +281,14 @@ public class MainActivity extends Activity implements GameView.Listener {
         menuLayout.addView(modeCard("2 Players, One Phone", "Take turns on this device",
                 new int[]{Color.parseColor("#2DD4BF"), Color.parseColor("#0F766E")},
                 false, "›", v -> startLocal(MODE_LOCAL)));
-        menuLayout.addView(modeCard("Wi-Fi Match", "Create a room or join with an IP",
+        menuLayout.addView(modeCard("3 or 4 Players, One Phone",
+                "Pass and play with friends",
+                new int[]{Color.parseColor("#FB923C"), Color.parseColor("#C2410C")},
+                false, "›", v -> chooseLocalPlayers()));
+        menuLayout.addView(modeCard("Wi-Fi Match", "2 or 4 phones on the same Wi-Fi",
                 new int[]{Color.parseColor("#60A5FA"), Color.parseColor("#1D4ED8")},
                 false, "›", v -> chooseWifi()));
-        menuLayout.addView(modeCard("Bluetooth Match", "Play with a paired phone nearby",
+        menuLayout.addView(modeCard("Bluetooth Match", "2 or 4 paired phones nearby",
                 new int[]{Color.parseColor("#C084FC"), Color.parseColor("#7E22CE")},
                 false, "›", v -> chooseBluetooth()));
 
@@ -276,13 +315,10 @@ public class MainActivity extends Activity implements GameView.Listener {
         gameLayout.setOrientation(LinearLayout.VERTICAL);
         gameLayout.setPadding(dp(16), dp(16), dp(16), dp(16));
 
-        LinearLayout scoreRow = new LinearLayout(this);
+        scoreRow = new LinearLayout(this);
         scoreRow.setOrientation(LinearLayout.HORIZONTAL);
-        scoreCard1 = scoreCard(1);
-        scoreCard2 = scoreCard(2);
-        scoreRow.addView(scoreCard1);
-        scoreRow.addView(scoreCard2);
         gameLayout.addView(scoreRow);
+        buildScoreCards(2);
 
         turnPill = label("", 16, Color.parseColor("#2A1458"), true);
         turnPill.setGravity(Gravity.CENTER);
@@ -333,12 +369,13 @@ public class MainActivity extends Activity implements GameView.Listener {
             @Override public void onProgressChanged(SeekBar sb, int progress, boolean fromUser) {
                 if (!fromUser || sliderGuard) return;
                 if (!canShoot()) { syncSlider(); return; }
-                double viewX = Engine.BASE_X_MIN
-                        + (Engine.BASE_X_MAX - Engine.BASE_X_MIN) * progress / 1000.0;
-                double logicalX = gameView.flip ? 1000 - viewX : viewX;
-                gameView.setStrikerX(logicalX);
-                engine.striker.x = logicalX;
-                onStrikerMoved(logicalX);
+                boolean reversed = gameView.viewPlayer == 2 || gameView.viewPlayer == 3;
+                double range = Engine.BASE_X_MAX - Engine.BASE_X_MIN;
+                double sPos = reversed
+                        ? Engine.BASE_X_MAX - range * progress / 1000.0
+                        : Engine.BASE_X_MIN + range * progress / 1000.0;
+                gameView.setStrikerX(sPos);
+                onStrikerMoved(sPos);
             }
             @Override public void onStartTrackingTouch(SeekBar sb) {}
             @Override public void onStopTrackingTouch(SeekBar sb) {}
@@ -375,19 +412,31 @@ public class MainActivity extends Activity implements GameView.Listener {
     }
 
     private ScrollView menuScroll;
-    private LinearLayout scoreCard1, scoreCard2;
-    private TextView name1, name2, scoreNum1, scoreNum2, turnPill;
-    private CharacterView avatar1, avatar2;
+    private TextView turnPill;
     private SeekBar strikerSlider;
     private boolean sliderGuard = false;
     private boolean winnerShown = false;
 
+    private void chooseLocalPlayers() {
+        new AlertDialog.Builder(this)
+                .setTitle("Players on One Phone")
+                .setItems(new String[]{"3 Players (everyone for themselves)",
+                                "4 Players (partners P1+P3 vs P2+P4)"},
+                        (d, which) -> {
+                            playersWanted = which == 0 ? 3 : 4;
+                            startLocal(MODE_LOCAL4);
+                        })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
     private void chooseWifi() {
         new AlertDialog.Builder(this)
                 .setTitle("Wi-Fi Match")
-                .setItems(new String[]{"Create Room (Host)", "Join Room (enter IP)"},
+                .setItems(new String[]{"Create Custom Room", "Join Room (enter IP)"},
                         (d, which) -> {
-                            if (which == 0) startWifiHost(); else askIpAndJoin();
+                            if (which == 0) createCustomRoom(true);
+                            else askIpAndJoin();
                         })
                 .setNegativeButton("Cancel", null)
                 .show();
@@ -396,10 +445,76 @@ public class MainActivity extends Activity implements GameView.Listener {
     private void chooseBluetooth() {
         new AlertDialog.Builder(this)
                 .setTitle("Bluetooth Match")
-                .setItems(new String[]{"Create Room (Host)", "Join Room (paired phone)"},
+                .setItems(new String[]{"Create Custom Room", "Join Room (paired phone)"},
                         (d, which) -> {
-                            if (which == 0) startBluetoothHost(); else startBluetoothJoin();
+                            if (which == 0) createCustomRoom(false);
+                            else askRoomNameThenBluetooth();
                         })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    /** Custom room: host picks the room name and 2, 3 or 4 players. */
+    private void createCustomRoom(boolean wifi) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(22), dp(10), dp(22), dp(4));
+        box.addView(label("Room name", 14, Color.DKGRAY, true));
+        EditText nameInput = new EditText(this);
+        nameInput.setHint("For example: Ahmad Room");
+        nameInput.setText(getSharedPreferences("carrom", MODE_PRIVATE)
+                .getString("roomName", "Carrom Room"));
+        box.addView(nameInput);
+        TextView playersLabel = label("Players", 14, Color.DKGRAY, true);
+        playersLabel.setPadding(0, dp(14), 0, dp(4));
+        box.addView(playersLabel);
+        RadioGroup group = new RadioGroup(this);
+        group.setOrientation(RadioGroup.HORIZONTAL);
+        RadioButton[] options = new RadioButton[3];
+        for (int i = 0; i < 3; i++) {
+            options[i] = new RadioButton(this);
+            options[i].setText((i + 2) + " Players");
+            options[i].setId(i + 2);
+            group.addView(options[i]);
+        }
+        options[2].setChecked(true);
+        box.addView(group);
+        TextView hint = label("Friends join with this room name"
+                + (wifi ? " and your IP." : " from their paired phone."),
+                12.5f, Color.GRAY, false);
+        hint.setPadding(0, dp(10), 0, 0);
+        box.addView(hint);
+        new AlertDialog.Builder(this)
+                .setTitle(wifi ? "Custom Wi-Fi Room" : "Custom Bluetooth Room")
+                .setView(box)
+                .setPositiveButton("Create Room", (d, w) -> {
+                    String name = nameInput.getText().toString().trim();
+                    if (name.isEmpty()) name = "Carrom Room";
+                    getSharedPreferences("carrom", MODE_PRIVATE).edit()
+                            .putString("roomName", name).apply();
+                    int players = group.getCheckedRadioButtonId();
+                    if (players < 2 || players > 4) players = 4;
+                    if (wifi) startWifiHost(players, name);
+                    else startBluetoothHost(players, name);
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void askRoomNameThenBluetooth() {
+        EditText input = new EditText(this);
+        input.setHint("Room name");
+        input.setText(getSharedPreferences("carrom", MODE_PRIVATE)
+                .getString("roomName", "Carrom Room"));
+        new AlertDialog.Builder(this)
+                .setTitle("Join Bluetooth Room")
+                .setMessage("Enter the room name the host created.")
+                .setView(input)
+                .setPositiveButton("Next", (d, w) -> {
+                    guestRoomName = input.getText().toString().trim();
+                    if (guestRoomName.isEmpty()) guestRoomName = "Carrom Room";
+                    startBluetoothJoin();
+                })
                 .setNegativeButton("Cancel", null)
                 .show();
     }
@@ -422,10 +537,12 @@ public class MainActivity extends Activity implements GameView.Listener {
 
     private void syncSlider() {
         if (strikerSlider == null) return;
-        double logicalX = gameView.getStrikerX();
-        double viewX = gameView.flip ? 1000 - logicalX : logicalX;
-        int progress = (int) Math.round(1000 * (viewX - Engine.BASE_X_MIN)
-                / (Engine.BASE_X_MAX - Engine.BASE_X_MIN));
+        double sPos = gameView.getStrikerX();
+        boolean reversed = gameView.viewPlayer == 2 || gameView.viewPlayer == 3;
+        double range = Engine.BASE_X_MAX - Engine.BASE_X_MIN;
+        int progress = (int) Math.round(reversed
+                ? 1000 * (Engine.BASE_X_MAX - sPos) / range
+                : 1000 * (sPos - Engine.BASE_X_MIN) / range);
         sliderGuard = true;
         strikerSlider.setProgress(Math.max(0, Math.min(1000, progress)));
         sliderGuard = false;
@@ -433,63 +550,91 @@ public class MainActivity extends Activity implements GameView.Listener {
 
     private String playerName(int player) {
         if (mode == MODE_CPU) return player == 1 ? "You" : "Computer";
-        if (mode == MODE_LOCAL) return "Player " + player;
-        return player == myPlayer ? "You" : "Opponent";
+        if (mode == MODE_LOCAL || mode == MODE_LOCAL4) return "Player " + player;
+        if (player == myPlayer) return "You";
+        return engine.numPlayers >= 3 ? "Player " + player : "Opponent";
+    }
+
+    private String teamName(int team) {
+        if (engine.numPlayers == 4) {
+            return team == 1 ? "White Team P1+P3" : "Black Team P2+P4";
+        }
+        return playerName(team);
     }
 
     private void updateHud() {
-        name1.setText(playerName(1));
-        name2.setText(playerName(2));
-        scoreNum1.setText(String.valueOf(engine.score1));
-        scoreNum2.setText(String.valueOf(engine.score2));
-        avatar2.variant = (mode == MODE_CPU) ? 2 : 1;
-        avatar2.invalidate();
+        int cardCount = engine.numPlayers == 3 ? 3 : 2;
+        buildScoreCards(cardCount);
         int[] cardColors = {Color.parseColor("#4C2A9E"), Color.parseColor("#2A1458")};
-        scoreCard1.setBackground(cardBg(cardColors, 24,
-                engine.turn == 1 ? Color.parseColor("#FFC24B")
-                        : Color.argb(45, 255, 255, 255),
-                engine.turn == 1 ? 2 : 1));
-        scoreCard2.setBackground(cardBg(cardColors, 24,
-                engine.turn == 2 ? Color.parseColor("#FFC24B")
-                        : Color.argb(45, 255, 255, 255),
-                engine.turn == 2 ? 2 : 1));
+        int turnTeam = engine.team(engine.turn);
+        for (int i = 0; i < cardCount; i++) {
+            int idx = i + 1;
+            nameViews.get(i).setText(engine.numPlayers == 3
+                    ? playerName(idx) : teamName(idx));
+            scoreNums.get(i).setText(String.valueOf(engine.scoreOf(idx)));
+            if (mode == MODE_CPU && idx == 2) avatarViews.get(i).variant = 2;
+            avatarViews.get(i).invalidate();
+            boolean active = turnTeam == idx && engine.phase != Engine.PHASE_OVER;
+            scoreCards.get(i).setBackground(cardBg(cardColors, 24,
+                    active ? Color.parseColor("#FFC24B")
+                            : Color.argb(45, 255, 255, 255),
+                    active ? 2 : 1));
+        }
 
         String pill;
         if (engine.phase == Engine.PHASE_OVER) {
-            pill = engine.winner == 0 ? "Match drawn!"
-                    : playerName(engine.winner) + (engine.winner == myPlayer
-                            && mode != MODE_LOCAL ? " win!" : " wins!");
-            if (mode == MODE_CPU && engine.winner == 1) pill = "You win!";
-            if (mode == MODE_CPU && engine.winner == 2) pill = "Computer wins!";
+            if (engine.winner == 0) pill = "Match drawn!";
+            else if (engine.numPlayers == 3) {
+                pill = (mode == MODE_HOST || mode == MODE_GUEST) && engine.winner == myPlayer
+                        ? "You win!" : "Player " + engine.winner + " wins!";
+            }
+            else if (engine.numPlayers == 4) pill = teamName(engine.winner) + " wins!";
+            else if (mode == MODE_CPU) pill = engine.winner == 1 ? "You win!" : "Computer wins!";
+            else if (mode == MODE_LOCAL) pill = "Player " + engine.winner + " wins!";
+            else pill = engine.winner == engine.team(myPlayer) ? "You win!" : "Opponent wins!";
         } else if ((mode == MODE_HOST || mode == MODE_GUEST) && !connected) {
-            pill = "Waiting for opponent...";
-        } else if (mode == MODE_LOCAL) {
+            pill = "Waiting for players " + engine.connectedCount + "/" + engine.numPlayers;
+        } else if (mode == MODE_LOCAL || mode == MODE_LOCAL4) {
             pill = "Player " + engine.turn + "'s turn";
         } else if (mode == MODE_CPU) {
             pill = engine.turn == 1 ? "Your turn" : "Computer's turn";
+        } else if (engine.turn == myPlayer) {
+            pill = "Your turn";
         } else {
-            pill = engine.turn == myPlayer ? "Your turn" : "Opponent's turn";
+            pill = engine.numPlayers >= 3
+                    ? "Player " + engine.turn + "'s turn" : "Opponent's turn";
         }
         turnPill.setText(pill);
 
         String extra = "";
         if (mode == MODE_HOST || mode == MODE_GUEST) {
-            extra = connected ? "  •  Opponent connected" : "  •  Waiting for the other phone...";
+            extra = "  •  Players connected: " + engine.connectedCount + "/" + engine.numPlayers
+                    + (mode == MODE_GUEST ? "  •  You are Player " + myPlayer : "");
         }
         statusView.setText(engine.message + extra);
-        gameView.flip = effectiveViewPlayer() == 2;
+        gameView.viewPlayer = effectiveViewPlayer();
         syncSlider();
 
         if (engine.phase == Engine.PHASE_OVER && !winnerShown
                 && gameLayout.getVisibility() == View.VISIBLE) {
             winnerShown = true;
-            String title = engine.winner == 0 ? "Match Drawn"
-                    : (mode != MODE_LOCAL && engine.winner == myPlayer)
-                            ? "You Win!" : playerName(engine.winner) + " Wins!";
+            String title;
+            if (engine.winner == 0) title = "Match Drawn";
+            else if (engine.numPlayers == 3) {
+                title = (mode == MODE_HOST || mode == MODE_GUEST) && engine.winner == myPlayer
+                        ? "You Win!" : "Player " + engine.winner + " Wins!";
+            }
+            else if (engine.numPlayers == 4) title = teamName(engine.winner) + " Wins!";
+            else if (mode == MODE_LOCAL) title = "Player " + engine.winner + " Wins!";
+            else title = engine.winner == engine.team(myPlayer) ? "You Win!" : "Opponent Wins!";
             new AlertDialog.Builder(this)
                     .setTitle(title)
-                    .setMessage("Final score:  " + playerName(1) + " " + engine.score1
-                            + "  —  " + engine.score2 + " " + playerName(2))
+                    .setMessage(engine.numPlayers == 3
+                            ? "Final score:  " + playerName(1) + " " + engine.score1
+                                    + "  •  " + playerName(2) + " " + engine.score2
+                                    + "  •  " + playerName(3) + " " + engine.score3
+                            : "Final score:  " + teamName(1) + " " + engine.score1
+                                    + "  —  " + engine.score2 + " " + teamName(2))
                     .setPositiveButton("Play Again", (d, w) -> requestNewMatch())
                     .setNegativeButton("Menu", (d, w) -> { closeTransport(); showMenu(); })
                     .show();
@@ -498,8 +643,8 @@ public class MainActivity extends Activity implements GameView.Listener {
     }
 
     private int effectiveViewPlayer() {
-        if (mode == MODE_LOCAL) return engine.turn;
-        if (mode == MODE_GUEST) return 2;
+        if (mode == MODE_LOCAL || mode == MODE_LOCAL4) return engine.turn;
+        if (mode == MODE_GUEST) return myPlayer;
         return 1;
     }
 
@@ -515,6 +660,12 @@ public class MainActivity extends Activity implements GameView.Listener {
                         + "• Pocket an opponent coin and the points go to your opponent.\n"
                         + "• When all coins of one colour are gone, the match ends. "
                         + "The player with more points wins.\n\n"
+                        + "3-player matches: everyone plays for themselves, "
+                        + "any coin you pocket scores 10 for you, highest score wins.\n"
+                        + "4-player matches: partners sit opposite (P1+P3 white, "
+                        + "P2+P4 black) and share one team score. On one phone the "
+                        + "board turns to each player; on separate phones every "
+                        + "player sees their own side at the bottom.\n\n"
                         + "Shooting: slide the striker left or right with your finger "
                         + "or the Striker position slider, then pull back anywhere on "
                         + "the board and release. Pull further for a harder shot.")
@@ -532,7 +683,7 @@ public class MainActivity extends Activity implements GameView.Listener {
         mode = m;
         myPlayer = 1;
         connected = false;
-        engine.reset();
+        engine.reset(m == MODE_LOCAL4 ? playersWanted : 2);
         showGame();
         startPhysicsLoop();
     }
@@ -543,7 +694,7 @@ public class MainActivity extends Activity implements GameView.Listener {
             toast("New match request sent to the host");
             return;
         }
-        engine.reset();
+        engine.reset(engine.numPlayers);
         gameView.remoteAimActive = false;
         updateHud();
         gameView.syncStrikerFromEngine();
@@ -555,16 +706,18 @@ public class MainActivity extends Activity implements GameView.Listener {
     @Override
     public boolean canShoot() {
         if (engine.phase != Engine.PHASE_AIM) return false;
-        if (mode == MODE_LOCAL) return true;
+        if (mode == MODE_LOCAL || mode == MODE_LOCAL4) return true;
         if (mode == MODE_CPU) return engine.turn == 1;
         if (mode == MODE_HOST) return connected && engine.turn == 1;
-        if (mode == MODE_GUEST) return connected && engine.turn == 2;
+        if (mode == MODE_GUEST) return connected && engine.turn == myPlayer;
         return false;
     }
 
     @Override
     public void onStrikerMoved(double logicalX) {
-        engine.striker.x = logicalX;
+        double[] pos = Engine.strikerPos(engine.turn, logicalX);
+        engine.striker.x = pos[0];
+        engine.striker.y = pos[1];
         syncSlider();
         long now = System.currentTimeMillis();
         if ((mode == MODE_HOST || mode == MODE_GUEST) && now - lastAimSent > 80) {
@@ -692,48 +845,100 @@ public class MainActivity extends Activity implements GameView.Listener {
         }
     }
 
-    private void startWifiHost() {
+    private void startWifiHost(int players, String room) {
+        roomName = room;
         closeTransport();
         mode = MODE_HOST;
         myPlayer = 1;
+        playersWanted = players;
         connected = false;
         waitingForPeer = true;
-        engine.reset();
+        transportOpen = true;
+        engine.reset(players);
+        engine.connectedCount = 1;
         String ip = localIp();
-        menuStatus.setText("Room created! Enter this IP on the other phone:\n"
-                + (ip == null ? "(turn Wi-Fi on, then try again)" : ip)
-                + "\nWaiting for the other phone...");
+        menuStatus.setText("Room \"" + roomName + "\" created for " + players
+                + " players! IP: " + (ip == null ? "(turn Wi-Fi on)" : ip));
         showGame();
-        statusView.setText("Room IP: " + ip + " — the match starts when the other phone joins");
+        statusView.setText("Room \"" + roomName + "\"  •  IP: " + ip
+                + " — waiting for " + (players - 1) + " more phone(s)");
         startPhysicsLoop();
         new Thread(() -> {
             try {
                 serverSocket = new ServerSocket(PORT);
-                Socket s = serverSocket.accept();
-                wifiSocket = s;
-                attachTransport(s.getInputStream(), s.getOutputStream(), true);
+                while (transportOpen) {
+                    Socket sock = serverSocket.accept();
+                    int slot = freeSlot();
+                    if (slot == 0) { sock.close(); continue; }
+                    Conn conn = new Conn();
+                    conn.player = slot;
+                    conn.wifi = sock;
+                    attachTransport(conn, sock.getInputStream(), sock.getOutputStream());
+                }
             } catch (IOException e) {
-                if (waitingForPeer) ui.post(() -> toast("Room closed: " + e.getMessage()));
+                if (transportOpen && waitingForPeer) {
+                    ui.post(() -> toast("Room closed: " + e.getMessage()));
+                }
             }
         }).start();
     }
 
+    private int freeSlot() {
+        synchronized (conns) {
+            for (int slot = 2; slot <= playersWanted; slot++) {
+                boolean taken = false;
+                for (Conn c : conns) if (c.open && c.player == slot) taken = true;
+                if (!taken) return slot;
+            }
+        }
+        return 0;
+    }
+
+    private void refreshConnected() {
+        int open = 0;
+        synchronized (conns) {
+            for (Conn c : conns) if (c.open) open++;
+        }
+        if (mode == MODE_HOST) {
+            engine.connectedCount = 1 + open;
+            connected = open >= playersWanted - 1;
+            waitingForPeer = !connected;
+        } else if (mode == MODE_GUEST) {
+            connected = open > 0;
+        }
+    }
+
     private void askIpAndJoin() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(22), dp(8), dp(22), dp(4));
+        box.addView(label("Host IP", 14, Color.DKGRAY, true));
         EditText input = new EditText(this);
-        input.setHint("Host IP, for example 192.168.1.5");
+        input.setHint("For example 192.168.1.5");
         input.setInputType(InputType.TYPE_CLASS_TEXT);
-        String saved = getSharedPreferences("carrom", MODE_PRIVATE).getString("lastIp", "");
-        input.setText(saved);
+        input.setText(getSharedPreferences("carrom", MODE_PRIVATE)
+                .getString("lastIp", ""));
+        box.addView(input);
+        TextView roomLabel = label("Room name", 14, Color.DKGRAY, true);
+        roomLabel.setPadding(0, dp(12), 0, 0);
+        box.addView(roomLabel);
+        EditText roomInput = new EditText(this);
+        roomInput.setHint("Room name the host created");
+        roomInput.setText(getSharedPreferences("carrom", MODE_PRIVATE)
+                .getString("roomName", "Carrom Room"));
+        box.addView(roomInput);
         new AlertDialog.Builder(this)
                 .setTitle("Join Wi-Fi Room")
-                .setMessage("Enter the IP shown on the host phone. "
-                        + "Both phones must be on the same Wi-Fi or hotspot.")
-                .setView(input)
+                .setMessage("Both phones must be on the same Wi-Fi or hotspot.")
+                .setView(box)
                 .setPositiveButton("Join", (d, w) -> {
                     String ip = input.getText().toString().trim();
+                    guestRoomName = roomInput.getText().toString().trim();
+                    if (guestRoomName.isEmpty()) guestRoomName = "Carrom Room";
                     if (!ip.isEmpty()) {
                         getSharedPreferences("carrom", MODE_PRIVATE).edit()
-                                .putString("lastIp", ip).apply();
+                                .putString("lastIp", ip)
+                                .putString("roomName", guestRoomName).apply();
                         joinWifi(ip);
                     }
                 })
@@ -746,15 +951,17 @@ public class MainActivity extends Activity implements GameView.Listener {
         mode = MODE_GUEST;
         myPlayer = 2;
         connected = false;
-        engine.reset();
+        transportOpen = true;
+        engine.reset(2);
         engine.message = "Connecting to host...";
         showGame();
         new Thread(() -> {
             try {
                 Socket s = new Socket();
                 s.connect(new java.net.InetSocketAddress(ip, PORT), 8000);
-                wifiSocket = s;
-                attachTransport(s.getInputStream(), s.getOutputStream(), false);
+                Conn conn = new Conn();
+                conn.wifi = s;
+                attachTransport(conn, s.getInputStream(), s.getOutputStream());
             } catch (IOException e) {
                 ui.post(() -> {
                     toast("Could not connect. Check the IP and Wi-Fi.");
@@ -790,19 +997,25 @@ public class MainActivity extends Activity implements GameView.Listener {
         return a;
     }
 
-    private void startBluetoothHost() {
+    private void startBluetoothHost(int players, String room) {
+        roomName = room;
         if (!ensureBluetoothPermission()) return;
         BluetoothAdapter adapter = btAdapter();
         if (adapter == null) return;
         closeTransport();
         mode = MODE_HOST;
         myPlayer = 1;
+        playersWanted = players;
         connected = false;
         waitingForPeer = true;
-        engine.reset();
-        menuStatus.setText("Bluetooth room created. The match starts when the other phone joins.");
+        transportOpen = true;
+        engine.reset(players);
+        engine.connectedCount = 1;
+        menuStatus.setText("Bluetooth room \"" + roomName + "\" created for "
+                + players + " players.");
         showGame();
-        statusView.setText("Waiting for the other phone on Bluetooth...");
+        statusView.setText("Room \"" + roomName + "\" — waiting for "
+                + (players - 1) + " more phone(s) on Bluetooth...");
         try {
             Intent discoverable = new Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE);
             discoverable.putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, 300);
@@ -812,11 +1025,19 @@ public class MainActivity extends Activity implements GameView.Listener {
         new Thread(() -> {
             try {
                 btServer = adapter.listenUsingRfcommWithServiceRecord("CarromBoard", BT_UUID_REAL);
-                BluetoothSocket s = btServer.accept();
-                btSocket = s;
-                attachTransport(s.getInputStream(), s.getOutputStream(), true);
+                while (transportOpen) {
+                    BluetoothSocket sock = btServer.accept();
+                    int slot = freeSlot();
+                    if (slot == 0) { sock.close(); continue; }
+                    Conn conn = new Conn();
+                    conn.player = slot;
+                    conn.bt = sock;
+                    attachTransport(conn, sock.getInputStream(), sock.getOutputStream());
+                }
             } catch (IOException e) {
-                if (waitingForPeer) ui.post(() -> toast("Bluetooth room closed: " + e.getMessage()));
+                if (transportOpen && waitingForPeer) {
+                    ui.post(() -> toast("Bluetooth room closed: " + e.getMessage()));
+                }
             }
         }).start();
     }
@@ -855,15 +1076,17 @@ public class MainActivity extends Activity implements GameView.Listener {
         mode = MODE_GUEST;
         myPlayer = 2;
         connected = false;
-        engine.reset();
+        transportOpen = true;
+        engine.reset(2);
         engine.message = "Connecting over Bluetooth...";
         showGame();
         new Thread(() -> {
             try {
                 BluetoothSocket s = device.createRfcommSocketToServiceRecord(BT_UUID_REAL);
                 s.connect();
-                btSocket = s;
-                attachTransport(s.getInputStream(), s.getOutputStream(), false);
+                Conn conn = new Conn();
+                conn.bt = s;
+                attachTransport(conn, s.getInputStream(), s.getOutputStream());
             } catch (IOException e) {
                 ui.post(() -> {
                     toast("Bluetooth connection failed. Create the room on the host phone first.");
@@ -875,76 +1098,96 @@ public class MainActivity extends Activity implements GameView.Listener {
     }
 
     // ---------------- Shared transport ----------------
-    private void attachTransport(InputStream is, OutputStream os, boolean asHost) {
+    private void attachTransport(Conn conn, InputStream is, OutputStream os) {
         try {
-            in = new BufferedReader(new InputStreamReader(is, "UTF-8"));
-            out = new BufferedWriter(new OutputStreamWriter(os, "UTF-8"));
+            conn.in = new BufferedReader(new InputStreamReader(is, "UTF-8"));
+            conn.out = new BufferedWriter(new OutputStreamWriter(os, "UTF-8"));
         } catch (Exception e) {
             return;
         }
-        transportOpen = true;
-        waitingForPeer = false;
-        writeQueue.clear();
-        writerThread = new Thread(() -> {
+        conns.add(conn);
+        conn.writer = new Thread(() -> {
             try {
-                while (transportOpen) {
-                    String line = writeQueue.take();
-                    out.write(line);
-                    out.newLine();
-                    out.flush();
+                while (conn.open && transportOpen) {
+                    String line = conn.queue.take();
+                    conn.out.write(line);
+                    conn.out.newLine();
+                    conn.out.flush();
                 }
             } catch (Exception ignored) {
             }
         });
-        writerThread.start();
+        conn.writer.start();
         ui.post(() -> {
-            connected = true;
-            toast("Opponent connected! Match started");
-            if (asHost) {
-                engine.reset();
-                sendLine("WELCOME");
-                sendState();
-            } else {
-                sendLine("HELLO");
+            refreshConnected();
+            if (mode == MODE_GUEST) {
+                connected = true;
+                sendLine("HELLO " + guestRoomName.replace(' ', '_'));
             }
             updateHud();
             gameView.syncStrikerFromEngine();
             gameView.invalidate();
             startPhysicsLoop();
         });
-        readerThread = new Thread(() -> {
+        new Thread(() -> {
             try {
                 String line;
-                while (transportOpen && (line = in.readLine()) != null) {
+                while (conn.open && transportOpen && (line = conn.in.readLine()) != null) {
                     final String msg = line;
-                    ui.post(() -> handleMessage(msg));
+                    ui.post(() -> handleMessage(msg, conn));
                 }
             } catch (IOException ignored) {
             }
-            if (transportOpen) {
+            boolean wasOpen = conn.open;
+            conn.open = false;
+            conns.remove(conn);
+            if (wasOpen && transportOpen) {
                 ui.post(() -> {
-                    connected = false;
-                    toast("Opponent disconnected");
-                    engine.message = "Opponent disconnected — Menu se dobara room banao";
+                    refreshConnected();
+                    if (mode == MODE_HOST) {
+                        toast("Player " + conn.player + " disconnected");
+                        engine.message = "Player " + conn.player
+                                + " disconnected — they can rejoin the room";
+                        sendState();
+                    } else {
+                        toast("Disconnected from host");
+                        engine.message = "Disconnected from host — join the room again from the menu";
+                    }
                     updateHud();
                 });
             }
-        });
-        readerThread.start();
+        }).start();
     }
 
-    private void handleMessage(String line) {
+    private void handleMessage(String line, Conn from) {
         try {
-            if (line.startsWith("STATE ")) {
+            if (line.startsWith("WELCOME")) {
+                if (mode == MODE_GUEST) {
+                    String[] p = line.split(" ");
+                    if (p.length >= 3) {
+                        myPlayer = Integer.parseInt(p[1]);
+                        playersWanted = Integer.parseInt(p[2]);
+                        engine.reset(playersWanted);
+                    }
+                    connected = true;
+                    toast("Joined room \"" + guestRoomName + "\" — you are Player "
+                            + myPlayer + " of " + playersWanted);
+                    updateHud();
+                    gameView.syncStrikerFromEngine();
+                    gameView.invalidate();
+                }
+            } else if (line.startsWith("STATE ")) {
                 if (mode == MODE_GUEST) {
                     engine.decode(line);
+                    connected = engine.connectedCount >= engine.numPlayers;
                     gameView.syncStrikerFromEngine();
                     if (engine.phase == Engine.PHASE_AIM) gameView.remoteAimActive = false;
                     updateHud();
                     gameView.invalidate();
                 }
             } else if (line.startsWith("SHOT ")) {
-                if (mode == MODE_HOST && engine.turn == 2 && engine.phase == Engine.PHASE_AIM) {
+                if (mode == MODE_HOST && from.player == engine.turn
+                        && engine.phase == Engine.PHASE_AIM && connected) {
                     String[] p = line.split(" ");
                     double x = Double.parseDouble(p[1]);
                     double angle = Double.parseDouble(p[2]);
@@ -957,6 +1200,8 @@ public class MainActivity extends Activity implements GameView.Listener {
                     } else {
                         sendState();
                     }
+                } else if (mode == MODE_HOST) {
+                    sendState(); // resync the sender so it does not stay locked
                 }
             } else if (line.startsWith("AIM ")) {
                 String[] p = line.split(" ");
@@ -964,55 +1209,108 @@ public class MainActivity extends Activity implements GameView.Listener {
                 gameView.remoteAimAngle = Double.parseDouble(p[2]);
                 gameView.remoteAimPower = Double.parseDouble(p[3]);
                 gameView.remoteAimActive = "1".equals(p[4]);
-                engine.striker.x = gameView.remoteAimX;
+                double[] pos = Engine.strikerPos(engine.turn, gameView.remoteAimX);
+                engine.striker.x = pos[0];
+                engine.striker.y = pos[1];
                 gameView.syncStrikerFromEngine();
                 syncSlider();
                 gameView.invalidate();
+                if (mode == MODE_HOST) sendLineExcept(from, line);
             } else if (line.startsWith("POS ")) {
-                engine.striker.x = Double.parseDouble(line.split(" ")[1]);
+                double sPos = Double.parseDouble(line.split(" ")[1]);
+                double[] pos = Engine.strikerPos(engine.turn, sPos);
+                engine.striker.x = pos[0];
+                engine.striker.y = pos[1];
                 gameView.syncStrikerFromEngine();
                 syncSlider();
                 gameView.invalidate();
+                if (mode == MODE_HOST) sendLineExcept(from, line);
             } else if (line.equals("REMATCH")) {
                 if (mode == MODE_HOST) {
-                    engine.reset();
+                    engine.reset(engine.numPlayers);
                     sendState();
                     updateHud();
                     gameView.syncStrikerFromEngine();
                     gameView.invalidate();
-                    toast("Opponent asked for a new match — started");
+                    toast("Player " + from.player + " asked for a new match — started");
                 }
-            } else if (line.equals("HELLO") || line.equals("WELCOME")) {
-                connected = true;
-                updateHud();
+            } else if (line.startsWith("HELLO")) {
+                if (mode == MODE_HOST) {
+                    String theirRoom = line.length() > 6
+                            ? line.substring(6).replace('_', ' ') : "";
+                    if (!theirRoom.equalsIgnoreCase(roomName)) {
+                        sendLineTo(from, "DENIED");
+                        toast("A phone tried to join with the wrong room name");
+                        new Thread(() -> {
+                            try { Thread.sleep(400); } catch (Exception ignored) {}
+                            from.open = false;
+                            try { if (from.wifi != null) from.wifi.close(); }
+                            catch (Exception ignored) {}
+                            try { if (from.bt != null) from.bt.close(); }
+                            catch (Exception ignored) {}
+                        }).start();
+                    } else {
+                        sendLineTo(from, "WELCOME " + from.player + " " + playersWanted);
+                        refreshConnected();
+                        toast("Player " + from.player + " joined ("
+                                + engine.connectedCount + "/" + playersWanted + ")");
+                        if (connected) toast("All players connected! Match started");
+                        sendState();
+                        updateHud();
+                    }
+                }
+            } else if (line.equals("DENIED")) {
+                if (mode == MODE_GUEST) {
+                    connected = false;
+                    toast("Room name does not match the host room");
+                    engine.message = "Wrong room name — check the name and join again";
+                    updateHud();
+                }
             }
         } catch (Exception ignored) {
         }
     }
 
     private void sendLine(String line) {
-        if (!transportOpen) return;
-        writeQueue.offer(line);
+        synchronized (conns) {
+            for (Conn c : conns) if (c.open) c.queue.offer(line);
+        }
+    }
+
+    private void sendLineTo(Conn conn, String line) {
+        if (conn != null && conn.open) conn.queue.offer(line);
+    }
+
+    private void sendLineExcept(Conn except, String line) {
+        synchronized (conns) {
+            for (Conn c : conns) if (c.open && c != except) c.queue.offer(line);
+        }
     }
 
     private void sendState() {
+        refreshConnected();
         sendLine(engine.encode());
     }
 
     private void closeTransport() {
         transportOpen = false;
         waitingForPeer = false;
-        writeQueue.clear();
-        if (writerThread != null) writerThread.interrupt();
         connected = false;
-        try { if (in != null) in.close(); } catch (Exception ignored) {}
-        try { if (out != null) out.close(); } catch (Exception ignored) {}
-        try { if (wifiSocket != null) wifiSocket.close(); } catch (Exception ignored) {}
         try { if (serverSocket != null) serverSocket.close(); } catch (Exception ignored) {}
-        try { if (btSocket != null) btSocket.close(); } catch (Exception ignored) {}
         try { if (btServer != null) btServer.close(); } catch (Exception ignored) {}
-        in = null; out = null; wifiSocket = null; serverSocket = null;
-        btSocket = null; btServer = null;
+        synchronized (conns) {
+            for (Conn c : conns) {
+                c.open = false;
+                if (c.writer != null) c.writer.interrupt();
+                try { if (c.in != null) c.in.close(); } catch (Exception ignored) {}
+                try { if (c.out != null) c.out.close(); } catch (Exception ignored) {}
+                try { if (c.wifi != null) c.wifi.close(); } catch (Exception ignored) {}
+                try { if (c.bt != null) c.bt.close(); } catch (Exception ignored) {}
+            }
+            conns.clear();
+        }
+        serverSocket = null;
+        btServer = null;
     }
 
     @Override

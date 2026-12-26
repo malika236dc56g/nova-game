@@ -96,7 +96,7 @@ public class HeroView extends View {
         paint.setLetterSpacing(0.14f);
         paint.setTextSize(h * 0.052f);
         paint.setColor(Color.parseColor("#C4B5FD"));
-        canvas.drawText("REAL-TIME  •  2 PLAYER", tx, h * 0.20f, paint);
+        canvas.drawText("REAL-TIME  •  2-4 PLAYERS", tx, h * 0.20f, paint);
         paint.setLetterSpacing(0f);
         paint.setTextSize(h * 0.19f);
         paint.setColor(Color.WHITE);
