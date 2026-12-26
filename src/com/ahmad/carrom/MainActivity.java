@@ -71,6 +71,10 @@ public class MainActivity extends Activity implements GameView.Listener {
     private TicTacToeView ticView;
     private TextView ticPill, ticScoreXView, ticScoreOView, ticDrawView;
     private boolean ticVsCpu = false;
+    private ScrollView ticMenuScroll;
+    private boolean ticNet = false;
+    private int ticMyMark = TicTacToe.CROSS;
+    private boolean ticConnected = false;
     private int ticScoreX = 0, ticScoreO = 0, ticDraws = 0, ticStarter = TicTacToe.CROSS;
     private FrameLayout root;
 
@@ -319,6 +323,15 @@ public class MainActivity extends Activity implements GameView.Listener {
         how.setLayoutParams(howLp);
         how.setOnClickListener(v -> showRules());
         menuLayout.addView(how);
+        Button btTest = pillButton("Test Bluetooth",
+                new int[]{Color.parseColor("#3B2578"), Color.parseColor("#241254")},
+                Color.WHITE);
+        LinearLayout.LayoutParams btLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        btLp.setMargins(0, dp(10), 0, dp(6));
+        btTest.setLayoutParams(btLp);
+        btTest.setOnClickListener(v -> testBluetooth());
+        menuLayout.addView(btTest);
 
         TextView note = label("Wi-Fi: both phones on the same Wi-Fi or one phone's hotspot. "
                 + "Bluetooth: pair both phones in Settings first.",
@@ -424,10 +437,12 @@ public class MainActivity extends Activity implements GameView.Listener {
         gameLayout.addView(row);
 
         buildHomeUi();
+        buildTicMenuUi();
         buildTicUi();
         root.addView(homeScroll);
         root.addView(scroll);
         root.addView(gameLayout);
+        root.addView(ticMenuScroll);
         root.addView(ticLayout);
         setContentView(root);
         this.menuScroll = scroll;
@@ -458,7 +473,7 @@ public class MainActivity extends Activity implements GameView.Listener {
                 true, "◎", v -> showMenu()));
         home.addView(modeCard("Cross & Dot", "2 players or vs computer",
                 new int[]{Color.parseColor("#F472B6"), Color.parseColor("#9D174D")},
-                false, "✕ ●", v -> chooseCrossDot()));
+                false, "✕ ●", v -> showTicMenu()));
         TextView note = label("Two games, one app — pick one and play!",
                 12.5f, Color.parseColor("#A78BFA"), false);
         note.setGravity(Gravity.CENTER);
@@ -468,11 +483,89 @@ public class MainActivity extends Activity implements GameView.Listener {
     }
 
     // ---------------- Cross & Dot ----------------
-    private void chooseCrossDot() {
+    private void showTicMenu() {
+        closeTransport();
+        ticNet = false;
+        if (homeScroll != null) homeScroll.setVisibility(View.GONE);
+        menuScroll.setVisibility(View.GONE);
+        gameLayout.setVisibility(View.GONE);
+        ticLayout.setVisibility(View.GONE);
+        ticMenuScroll.setVisibility(View.VISIBLE);
+    }
+
+    private void buildTicMenuUi() {
+        ticMenuScroll = new ScrollView(this);
+        LinearLayout menu = new LinearLayout(this);
+        menu.setOrientation(LinearLayout.VERTICAL);
+        menu.setPadding(dp(20), dp(22), dp(20), dp(26));
+        Button backHome = pillButton("‹  All Games",
+                new int[]{Color.parseColor("#3B2578"), Color.parseColor("#241254")},
+                Color.WHITE);
+        LinearLayout.LayoutParams backLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        backLp.setMargins(0, 0, 0, dp(14));
+        backHome.setLayoutParams(backLp);
+        backHome.setOnClickListener(v -> showHome());
+        menu.addView(backHome);
+        TextView title = label("Cross & Dot", 34, Color.WHITE, true);
+        menu.addView(title);
+        TextView sub = label("2 players — one phone, computer, Wi-Fi or Bluetooth",
+                13.5f, Color.parseColor("#C4B5FD"), false);
+        sub.setPadding(0, dp(3), 0, dp(14));
+        menu.addView(sub);
+        menu.addView(modeCard("Play vs Computer", "You are Cross, computer is Dot",
+                new int[]{Color.parseColor("#FFD97A"), Color.parseColor("#FF9E2C")},
+                true, "▶", v -> startCrossDot(true)));
+        menu.addView(modeCard("2 Players, One Phone", "Take turns on this device",
+                new int[]{Color.parseColor("#2DD4BF"), Color.parseColor("#0F766E")},
+                false, "›", v -> startCrossDot(false)));
+        menu.addView(modeCard("Wi-Fi Match", "Custom room — play on different phones",
+                new int[]{Color.parseColor("#60A5FA"), Color.parseColor("#1D4ED8")},
+                false, "›", v -> chooseTicWifi()));
+        menu.addView(modeCard("Bluetooth Match", "Custom room — paired phone nearby",
+                new int[]{Color.parseColor("#C084FC"), Color.parseColor("#7E22CE")},
+                false, "›", v -> chooseTicBluetooth()));
+        TextView note = label("Wi-Fi: both phones on the same Wi-Fi or one phone's hotspot. "
+                + "Bluetooth: pair both phones in Settings first.",
+                12.5f, Color.parseColor("#A78BFA"), false);
+        note.setGravity(Gravity.CENTER);
+        note.setPadding(dp(14), dp(14), dp(14), 0);
+        menu.addView(note);
+        Button btTest = pillButton("Test Bluetooth",
+                new int[]{Color.parseColor("#3B2578"), Color.parseColor("#241254")},
+                Color.WHITE);
+        LinearLayout.LayoutParams btLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        btLp.setMargins(0, dp(14), 0, dp(6));
+        btTest.setLayoutParams(btLp);
+        btTest.setOnClickListener(v -> testBluetooth());
+        menu.addView(btTest);
+        ticMenuScroll.addView(menu);
+        ticMenuScroll.setVisibility(View.GONE);
+    }
+
+    private void chooseTicWifi() {
+        ticNet = true;
         new AlertDialog.Builder(this)
-                .setTitle("Cross & Dot")
-                .setItems(new String[]{"2 Players, One Phone", "Play vs Computer"},
-                        (d, which) -> startCrossDot(which == 1))
+                .setTitle("Cross & Dot — Wi-Fi")
+                .setItems(new String[]{"Create Custom Room", "Join Room (enter IP)"},
+                        (d, which) -> {
+                            if (which == 0) createCustomRoom(true);
+                            else askIpAndJoin();
+                        })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void chooseTicBluetooth() {
+        ticNet = true;
+        new AlertDialog.Builder(this)
+                .setTitle("Cross & Dot — Bluetooth")
+                .setItems(new String[]{"Create Custom Room", "Join Room (paired phone)"},
+                        (d, which) -> {
+                            if (which == 0) createCustomRoom(false);
+                            else askRoomNameThenBluetooth();
+                        })
                 .setNegativeButton("Cancel", null)
                 .show();
     }
@@ -549,23 +642,75 @@ public class MainActivity extends Activity implements GameView.Listener {
         return num;
     }
 
-    private void startCrossDot(boolean vsCpu) {
-        closeTransport();
-        ticVsCpu = vsCpu;
-        ticScoreX = 0; ticScoreO = 0; ticDraws = 0;
-        ticStarter = TicTacToe.CROSS;
+    private void showTicScreen() {
         if (homeScroll != null) homeScroll.setVisibility(View.GONE);
+        if (ticMenuScroll != null) ticMenuScroll.setVisibility(View.GONE);
         menuScroll.setVisibility(View.GONE);
         gameLayout.setVisibility(View.GONE);
         ticLayout.setVisibility(View.VISIBLE);
+    }
+
+    private void setupTicNetworkScreen(String waitingText) {
+        ticVsCpu = false;
+        ticScoreX = 0; ticScoreO = 0; ticDraws = 0;
+        ticStarter = TicTacToe.CROSS;
+        ticGame.reset(TicTacToe.CROSS);
+        ticConnected = false;
+        showTicScreen();
+        updateTicHud();
+        ticPill.setText(waitingText);
+        ticView.invalidate();
+    }
+
+    private void sendTicState() {
+        StringBuilder board = new StringBuilder();
+        for (int v : ticGame.board) board.append(v);
+        sendLine("TTT STATE " + board + " " + ticGame.turn + " " + ticGame.winner
+                + " " + (ticGame.draw ? 1 : 0) + " " + ticScoreX + " " + ticScoreO
+                + " " + ticDraws);
+    }
+
+    private void applyTicState(String line) {
+        String[] parts = line.split(" ");
+        if (parts.length < 9) return;
+        String board = parts[2];
+        for (int i = 0; i < 9 && i < board.length(); i++) {
+            ticGame.board[i] = board.charAt(i) - '0';
+        }
+        ticGame.turn = Integer.parseInt(parts[3]);
+        ticGame.winner = Integer.parseInt(parts[4]);
+        ticGame.draw = "1".equals(parts[5]);
+        ticScoreX = Integer.parseInt(parts[6]);
+        ticScoreO = Integer.parseInt(parts[7]);
+        ticDraws = Integer.parseInt(parts[8]);
+        ticGame.winLine = ticGame.winner != TicTacToe.EMPTY
+                ? TicTacToe.winningLine(ticGame.board, ticGame.winner) : null;
+        ticConnected = true;
+        updateTicHud();
+        ticView.invalidate();
+    }
+
+    private void startCrossDot(boolean vsCpu) {
+        closeTransport();
+        ticNet = false;
+        ticVsCpu = vsCpu;
+        ticScoreX = 0; ticScoreO = 0; ticDraws = 0;
+        ticStarter = TicTacToe.CROSS;
+        showTicScreen();
         newTicRound();
     }
 
     private void newTicRound() {
+        if (ticNet && mode == MODE_GUEST) {
+            sendLine("TTT REMATCH");
+            toast("New round request sent to the host");
+            return;
+        }
         ticGame.reset(ticStarter);
         ticStarter = 3 - ticStarter;
         updateTicHud();
         ticView.invalidate();
+        if (ticNet && mode == MODE_HOST) sendTicState();
         maybeTicCpu();
     }
 
@@ -573,12 +718,20 @@ public class MainActivity extends Activity implements GameView.Listener {
         ticScoreXView.setText(String.valueOf(ticScoreX));
         ticScoreOView.setText(String.valueOf(ticScoreO));
         ticDrawView.setText(String.valueOf(ticDraws));
-        if (ticGame.winner != TicTacToe.EMPTY) {
-            ticPill.setText(ticVsCpu
+        if (ticNet && !ticConnected) {
+            ticPill.setText("Waiting for the other phone...");
+        } else if (ticGame.winner != TicTacToe.EMPTY) {
+            ticPill.setText(ticNet
+                    ? (ticGame.winner == ticMyMark ? "You win!" : "Opponent wins!")
+                    : ticVsCpu
                     ? (ticGame.winner == TicTacToe.CROSS ? "You win!" : "Computer wins!")
                     : (ticGame.winner == TicTacToe.CROSS ? "Cross wins!" : "Dot wins!"));
         } else if (ticGame.draw) {
             ticPill.setText("Draw!");
+        } else if (ticNet) {
+            ticPill.setText(ticGame.turn == ticMyMark
+                    ? "Your turn — " + (ticMyMark == TicTacToe.CROSS ? "Cross" : "Dot")
+                    : "Opponent's turn");
         } else {
             ticPill.setText(ticVsCpu
                     ? (ticGame.turn == TicTacToe.CROSS ? "Your turn — Cross" : "Computer is thinking...")
@@ -587,6 +740,20 @@ public class MainActivity extends Activity implements GameView.Listener {
     }
 
     private void onTicCell(int cell) {
+        if (ticNet) {
+            if (!ticConnected || ticGame.turn != ticMyMark) return;
+            if (mode == MODE_GUEST) {
+                if (ticGame.board[cell] != TicTacToe.EMPTY) return;
+                sendLine("TTT MOVE " + cell);
+                ticGame.play(cell); // optimistic; host state confirms
+                updateTicHud();
+                ticView.invalidate();
+                return;
+            }
+            if (!ticGame.play(cell)) return;
+            afterTicMove();
+            return;
+        }
         if (ticVsCpu && ticGame.turn != TicTacToe.CROSS) return;
         if (!ticGame.play(cell)) return;
         afterTicMove();
@@ -598,6 +765,7 @@ public class MainActivity extends Activity implements GameView.Listener {
         else if (ticGame.draw) ticDraws++;
         updateTicHud();
         ticView.invalidate();
+        if (ticNet && mode == MODE_HOST) sendTicState();
         maybeTicCpu();
     }
 
@@ -609,6 +777,50 @@ public class MainActivity extends Activity implements GameView.Listener {
             int cell = ticGame.computerMove(TicTacToe.DOT, random);
             if (cell >= 0 && ticGame.play(cell)) afterTicMove();
         }, 550);
+    }
+
+    /** Bluetooth diagnostics so the user can test the setup on the phone. */
+    private void testBluetooth() {
+        StringBuilder report = new StringBuilder();
+        BluetoothAdapter adapter = BluetoothAdapter.getDefaultAdapter();
+        if (adapter == null) {
+            report.append("✕ This phone has no Bluetooth.\n");
+        } else {
+            report.append("✓ Bluetooth hardware found\n");
+            report.append(adapter.isEnabled()
+                    ? "✓ Bluetooth is ON\n"
+                    : "✕ Bluetooth is OFF — turn it on in Settings\n");
+            boolean permission = Build.VERSION.SDK_INT < 31
+                    || checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)
+                            == PackageManager.PERMISSION_GRANTED;
+            report.append(permission
+                    ? "✓ Bluetooth permission granted\n"
+                    : "✕ Bluetooth permission not granted yet\n");
+            try {
+                Set<BluetoothDevice> bonded = adapter.getBondedDevices();
+                if (bonded == null || bonded.isEmpty()) {
+                    report.append("✕ No paired phones — pair the other phone in "
+                            + "Settings > Bluetooth first\n");
+                } else {
+                    report.append("✓ Paired devices: ").append(bonded.size()).append("\n");
+                    for (BluetoothDevice d : bonded) {
+                        String name;
+                        try { name = d.getName(); } catch (SecurityException e) { name = null; }
+                        report.append("   • ").append(name == null ? "Mobile" : name)
+                                .append("\n");
+                    }
+                }
+            } catch (SecurityException e) {
+                report.append("✕ Cannot read paired phones without permission\n");
+            }
+        }
+        report.append("\nTo play: one phone creates a Bluetooth custom room, "
+                + "the other joins with the same room name and picks the host phone.");
+        new AlertDialog.Builder(this)
+                .setTitle("Bluetooth Test")
+                .setMessage(report.toString())
+                .setPositiveButton("OK", null)
+                .show();
     }
 
     private void chooseLocalPlayers() {
@@ -659,7 +871,8 @@ public class MainActivity extends Activity implements GameView.Listener {
         nameInput.setText(getSharedPreferences("carrom", MODE_PRIVATE)
                 .getString("roomName", "Carrom Room"));
         box.addView(nameInput);
-        TextView playersLabel = label("Players", 14, Color.DKGRAY, true);
+        TextView playersLabel = label(ticNet ? "Players: 2 (Cross vs Dot)" : "Players",
+                14, Color.DKGRAY, true);
         playersLabel.setPadding(0, dp(14), 0, dp(4));
         box.addView(playersLabel);
         RadioGroup group = new RadioGroup(this);
@@ -672,7 +885,7 @@ public class MainActivity extends Activity implements GameView.Listener {
             group.addView(options[i]);
         }
         options[2].setChecked(true);
-        box.addView(group);
+        if (!ticNet) box.addView(group);
         TextView hint = label("Friends join with this room name"
                 + (wifi ? " and your IP." : " from their paired phone."),
                 12.5f, Color.GRAY, false);
@@ -686,7 +899,7 @@ public class MainActivity extends Activity implements GameView.Listener {
                     if (name.isEmpty()) name = "Carrom Room";
                     getSharedPreferences("carrom", MODE_PRIVATE).edit()
                             .putString("roomName", name).apply();
-                    int players = group.getCheckedRadioButtonId();
+                    int players = ticNet ? 2 : group.getCheckedRadioButtonId();
                     if (players < 2 || players > 4) players = 4;
                     if (wifi) startWifiHost(players, name);
                     else startBluetoothHost(players, name);
@@ -721,9 +934,12 @@ public class MainActivity extends Activity implements GameView.Listener {
         menuScroll.setVisibility(View.GONE);
         gameLayout.setVisibility(View.GONE);
         if (ticLayout != null) ticLayout.setVisibility(View.GONE);
+        if (ticMenuScroll != null) ticMenuScroll.setVisibility(View.GONE);
     }
 
     private void showMenu() {
+        ticNet = false;
+        if (ticMenuScroll != null) ticMenuScroll.setVisibility(View.GONE);
         if (homeScroll != null) homeScroll.setVisibility(View.GONE);
         menuScroll.setVisibility(View.VISIBLE);
         gameLayout.setVisibility(View.GONE);
@@ -1006,32 +1222,7 @@ public class MainActivity extends Activity implements GameView.Listener {
     }
 
     private double[] computeCpuShot() {
-        // Pick the black coin with the best line to a pocket; aim at ghost-ball point.
-        double[][] pockets = {{78, 78}, {922, 78}, {78, 922}, {922, 922}};
-        Engine.Coin best = null;
-        double[] bestPocket = null;
-        double bestScore = Double.MAX_VALUE;
-        for (Engine.Coin c : engine.coins) {
-            if (!c.active) continue;
-            boolean want = c.type == Engine.BLACK
-                    || (c.type == Engine.QUEEN && engine.queenPending == 0 && random.nextInt(3) == 0);
-            if (!want) continue;
-            for (double[] p : pockets) {
-                double d = Math.hypot(c.x - p[0], c.y - p[1]);
-                if (d < bestScore) { bestScore = d; best = c; bestPocket = p; }
-            }
-        }
-        if (best == null) return new double[]{500, Math.PI / 2, 0.6};
-        double dx = best.x - bestPocket[0], dy = best.y - bestPocket[1];
-        double len = Math.hypot(dx, dy);
-        double ghostX = best.x + dx / len * (Engine.COIN_R + Engine.STRIKER_R - 4);
-        double ghostY = best.y + dy / len * (Engine.COIN_R + Engine.STRIKER_R - 4);
-        double strikerX = Math.max(Engine.BASE_X_MIN, Math.min(Engine.BASE_X_MAX, ghostX));
-        double angle = Math.atan2(ghostY - Engine.BASE_Y2, ghostX - strikerX);
-        angle += (random.nextDouble() - 0.5) * 0.035; // human-like error
-        double dist = Math.hypot(ghostX - strikerX, ghostY - Engine.BASE_Y2);
-        double power = Math.max(0.35, Math.min(0.95, dist / 1100 + bestScore / 1600));
-        return new double[]{strikerX, angle, power};
+        return Bot.bestShot(engine, random);
     }
 
     // ---------------- WiFi transport ----------------
@@ -1069,9 +1260,15 @@ public class MainActivity extends Activity implements GameView.Listener {
         String ip = localIp();
         menuStatus.setText("Room \"" + roomName + "\" created for " + players
                 + " players! IP: " + (ip == null ? "(turn Wi-Fi on)" : ip));
-        showGame();
-        statusView.setText("Room \"" + roomName + "\"  •  IP: " + ip
-                + " — waiting for " + (players - 1) + " more phone(s)");
+        if (ticNet) {
+            ticMyMark = TicTacToe.CROSS;
+            setupTicNetworkScreen("Room \"" + roomName + "\"  •  IP: " + ip
+                    + " — waiting for opponent");
+        } else {
+            showGame();
+            statusView.setText("Room \"" + roomName + "\"  •  IP: " + ip
+                    + " — waiting for " + (players - 1) + " more phone(s)");
+        }
         startPhysicsLoop();
         new Thread(() -> {
             try {
@@ -1164,7 +1361,10 @@ public class MainActivity extends Activity implements GameView.Listener {
         transportOpen = true;
         engine.reset(2);
         engine.message = "Connecting to host...";
-        showGame();
+        if (ticNet) {
+            ticMyMark = TicTacToe.DOT;
+            setupTicNetworkScreen("Connecting to room \"" + guestRoomName + "\"...");
+        } else showGame();
         new Thread(() -> {
             try {
                 Socket s = new Socket();
@@ -1223,9 +1423,15 @@ public class MainActivity extends Activity implements GameView.Listener {
         engine.connectedCount = 1;
         menuStatus.setText("Bluetooth room \"" + roomName + "\" created for "
                 + players + " players.");
-        showGame();
-        statusView.setText("Room \"" + roomName + "\" — waiting for "
-                + (players - 1) + " more phone(s) on Bluetooth...");
+        if (ticNet) {
+            ticMyMark = TicTacToe.CROSS;
+            setupTicNetworkScreen("Bluetooth room \"" + roomName
+                    + "\" — waiting for opponent");
+        } else {
+            showGame();
+            statusView.setText("Room \"" + roomName + "\" — waiting for "
+                    + (players - 1) + " more phone(s) on Bluetooth...");
+        }
         try {
             Intent discoverable = new Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE);
             discoverable.putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, 300);
@@ -1289,7 +1495,10 @@ public class MainActivity extends Activity implements GameView.Listener {
         transportOpen = true;
         engine.reset(2);
         engine.message = "Connecting over Bluetooth...";
-        showGame();
+        if (ticNet) {
+            ticMyMark = TicTacToe.DOT;
+            setupTicNetworkScreen("Connecting to room \"" + guestRoomName + "\"...");
+        } else showGame();
         new Thread(() -> {
             try {
                 BluetoothSocket s = device.createRfcommSocketToServiceRecord(BT_UUID_REAL);
@@ -1354,7 +1563,11 @@ public class MainActivity extends Activity implements GameView.Listener {
             if (wasOpen && transportOpen) {
                 ui.post(() -> {
                     refreshConnected();
-                    if (mode == MODE_HOST) {
+                    if (ticNet) {
+                        ticConnected = false;
+                        toast("Opponent disconnected");
+                        ticPill.setText("Opponent disconnected — waiting to rejoin");
+                    } else if (mode == MODE_HOST) {
                         toast("Player " + conn.player + " disconnected");
                         engine.message = "Player " + conn.player
                                 + " disconnected — they can rejoin the room";
@@ -1363,7 +1576,7 @@ public class MainActivity extends Activity implements GameView.Listener {
                         toast("Disconnected from host");
                         engine.message = "Disconnected from host — join the room again from the menu";
                     }
-                    updateHud();
+                    if (!ticNet) updateHud();
                 });
             }
         }).start();
@@ -1371,7 +1584,22 @@ public class MainActivity extends Activity implements GameView.Listener {
 
     private void handleMessage(String line, Conn from) {
         try {
-            if (line.startsWith("WELCOME")) {
+            if (line.startsWith("TTT STATE ")) {
+                if (mode == MODE_GUEST && ticNet) applyTicState(line);
+            } else if (line.startsWith("TTT MOVE ")) {
+                if (mode == MODE_HOST && ticNet && ticGame.turn == TicTacToe.DOT) {
+                    int cell = Integer.parseInt(line.split(" ")[2]);
+                    if (ticGame.play(cell)) afterTicMove();
+                    else sendTicState();
+                } else if (mode == MODE_HOST && ticNet) {
+                    sendTicState();
+                }
+            } else if (line.equals("TTT REMATCH")) {
+                if (mode == MODE_HOST && ticNet) {
+                    toast("Opponent asked for a new round — started");
+                    newTicRound();
+                }
+            } else if (line.startsWith("WELCOME")) {
                 if (mode == MODE_GUEST) {
                     String[] p = line.split(" ");
                     if (p.length >= 3) {
@@ -1380,11 +1608,20 @@ public class MainActivity extends Activity implements GameView.Listener {
                         engine.reset(playersWanted);
                     }
                     connected = true;
-                    toast("Joined room \"" + guestRoomName + "\" — you are Player "
-                            + myPlayer + " of " + playersWanted);
-                    updateHud();
-                    gameView.syncStrikerFromEngine();
-                    gameView.invalidate();
+                    if (ticNet) {
+                        ticMyMark = myPlayer == 1 ? TicTacToe.CROSS : TicTacToe.DOT;
+                        ticConnected = true;
+                        toast("Joined room \"" + guestRoomName + "\" — you are "
+                                + (ticMyMark == TicTacToe.CROSS ? "Cross" : "Dot"));
+                        updateTicHud();
+                        ticView.invalidate();
+                    } else {
+                        toast("Joined room \"" + guestRoomName + "\" — you are Player "
+                                + myPlayer + " of " + playersWanted);
+                        updateHud();
+                        gameView.syncStrikerFromEngine();
+                        gameView.invalidate();
+                    }
                 }
             } else if (line.startsWith("STATE ")) {
                 if (mode == MODE_GUEST) {
@@ -1462,19 +1699,32 @@ public class MainActivity extends Activity implements GameView.Listener {
                     } else {
                         sendLineTo(from, "WELCOME " + from.player + " " + playersWanted);
                         refreshConnected();
-                        toast("Player " + from.player + " joined ("
-                                + engine.connectedCount + "/" + playersWanted + ")");
-                        if (connected) toast("All players connected! Match started");
-                        sendState();
-                        updateHud();
+                        if (ticNet) {
+                            ticConnected = true;
+                            toast("Opponent joined room \"" + roomName + "\" — match started!");
+                            sendTicState();
+                            updateTicHud();
+                            ticView.invalidate();
+                        } else {
+                            toast("Player " + from.player + " joined ("
+                                    + engine.connectedCount + "/" + playersWanted + ")");
+                            if (connected) toast("All players connected! Match started");
+                            sendState();
+                            updateHud();
+                        }
                     }
                 }
             } else if (line.equals("DENIED")) {
                 if (mode == MODE_GUEST) {
                     connected = false;
                     toast("Room name does not match the host room");
-                    engine.message = "Wrong room name — check the name and join again";
-                    updateHud();
+                    if (ticNet) {
+                        ticConnected = false;
+                        ticPill.setText("Wrong room name — join again");
+                    } else {
+                        engine.message = "Wrong room name — check the name and join again";
+                        updateHud();
+                    }
                 }
             }
         } catch (Exception ignored) {
