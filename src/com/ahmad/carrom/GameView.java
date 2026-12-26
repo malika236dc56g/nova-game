@@ -361,27 +361,145 @@ public class GameView extends View {
         }
     }
 
+    /**
+     * 8-ball-pool style aim preview: dotted striker path, ghost striker at
+     * the contact point, amber line where the target coin will go, and a
+     * short line where the striker deflects. With no coin in the way the
+     * path shows the wall bounce.
+     */
     private void drawAim(Canvas canvas, double fromX, double fromY, double angle, double power) {
-        double len = 150 + power * 430;
+        double dx = Math.cos(angle), dy = Math.sin(angle);
+        double reach = 260 + power * 900;
+
+        // first coin the striker would touch
+        Engine.Coin target = null;
+        double hitT = Double.MAX_VALUE;
+        double touchDist = Engine.COIN_R + Engine.STRIKER_R;
+        for (Engine.Coin c : engine.coins) {
+            if (!c.active) continue;
+            double rx = c.x - fromX, ry = c.y - fromY;
+            double proj = rx * dx + ry * dy;
+            if (proj <= 0) continue;
+            double perp2 = rx * rx + ry * ry - proj * proj;
+            if (perp2 >= touchDist * touchDist) continue;
+            double t = proj - Math.sqrt(touchDist * touchDist - perp2);
+            if (t > 0 && t < hitT) { hitT = t; target = c; }
+        }
+
+        // wall / pocket limit for the striker centre
+        double lo = Engine.WALL_MIN + Engine.STRIKER_R;
+        double hi = Engine.WALL_MAX - Engine.STRIKER_R;
+        double wallT = Double.MAX_VALUE;
+        int wallAxis = -1; // 0 = vertical wall, 1 = horizontal wall
+        if (dx > 0.0001) { double t = (hi - fromX) / dx; if (t < wallT) { wallT = t; wallAxis = 0; } }
+        if (dx < -0.0001) { double t = (lo - fromX) / dx; if (t < wallT) { wallT = t; wallAxis = 0; } }
+        if (dy > 0.0001) { double t = (hi - fromY) / dy; if (t < wallT) { wallT = t; wallAxis = 1; } }
+        if (dy < -0.0001) { double t = (lo - fromY) / dy; if (t < wallT) { wallT = t; wallAxis = 1; } }
+
+        double[][] pockets = {{78, 78}, {922, 78}, {78, 922}, {922, 922}};
+        double pocketT = Double.MAX_VALUE;
+        for (double[] pk : pockets) {
+            double rx = pk[0] - fromX, ry = pk[1] - fromY;
+            double proj = rx * dx + ry * dy;
+            if (proj <= 0) continue;
+            double perp2 = rx * rx + ry * ry - proj * proj;
+            if (perp2 < Engine.POCKET_R * Engine.POCKET_R && proj < pocketT) pocketT = proj;
+        }
+
+        double endT = Math.min(reach, Math.min(wallT, pocketT));
+        boolean hitsCoin = target != null && hitT <= endT;
+        if (hitsCoin) endT = hitT;
+        double endX = fromX + dx * endT, endY = fromY + dy * endT;
+
+        // striker path
+        dottedLine(canvas, fromX, fromY, endX, endY,
+                Color.argb(235, 21, 101, 192), 9f);
+
+        if (hitsCoin) {
+            // ghost striker at contact + ring on target coin
+            paint.setShader(null);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(4 * scale);
+            paint.setColor(Color.argb(230, 255, 255, 255));
+            canvas.drawCircle(sx(endX, endY), sy(endX, endY),
+                    (float) Engine.STRIKER_R * scale, paint);
+            paint.setColor(Color.parseColor("#FF9E2C"));
+            canvas.drawCircle(sx(target.x, target.y), sy(target.x, target.y),
+                    (float) (Engine.COIN_R + 9) * scale, paint);
+
+            // where the coin will go (along contact normal)
+            double nx = (target.x - endX) / touchDist;
+            double ny = (target.y - endY) / touchDist;
+            double coinLen = 120 + power * 520;
+            double coinEndT = coinLen;
+            for (double[] pk : pockets) {
+                double rx = pk[0] - target.x, ry = pk[1] - target.y;
+                double proj = rx * nx + ry * ny;
+                if (proj <= 0) continue;
+                double perp2 = rx * rx + ry * ry - proj * proj;
+                if (perp2 < Engine.POCKET_R * Engine.POCKET_R && proj < coinEndT) {
+                    coinEndT = proj;
+                }
+            }
+            double coinEndX = target.x + nx * coinEndT;
+            double coinEndY = target.y + ny * coinEndT;
+            dottedLine(canvas, target.x, target.y, coinEndX, coinEndY,
+                    Color.argb(240, 255, 158, 44), 8f);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(4 * scale);
+            paint.setColor(Color.parseColor("#FF9E2C"));
+            canvas.drawCircle(sx(coinEndX, coinEndY), sy(coinEndX, coinEndY),
+                    17 * scale, paint);
+
+            // where the striker deflects (tangent part of its velocity)
+            double vn = dx * nx + dy * ny;
+            double tx = dx - vn * nx, ty = dy - vn * ny;
+            double tLen = Math.hypot(tx, ty);
+            if (tLen > 0.12) {
+                double deflectLen = (70 + power * 300) * tLen;
+                dottedLine(canvas, endX, endY,
+                        endX + tx / tLen * deflectLen, endY + ty / tLen * deflectLen,
+                        Color.argb(220, 20, 184, 166), 7f);
+            }
+        } else if (endT == wallT && wallT < reach && pocketT > wallT) {
+            // wall bounce preview
+            double rdx = wallAxis == 0 ? -dx : dx;
+            double rdy = wallAxis == 1 ? -dy : dy;
+            double bounceLen = Math.min(120 + power * 320, reach - wallT);
+            if (bounceLen > 30) {
+                dottedLine(canvas, endX, endY,
+                        endX + rdx * bounceLen, endY + rdy * bounceLen,
+                        Color.argb(190, 20, 184, 166), 7f);
+            }
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(4 * scale);
+            paint.setColor(Color.parseColor("#1565C0"));
+            canvas.drawCircle(sx(endX, endY), sy(endX, endY), 17 * scale, paint);
+        } else {
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(4 * scale);
+            paint.setColor(Color.parseColor("#1565C0"));
+            canvas.drawCircle(sx(endX, endY), sy(endX, endY), 17 * scale, paint);
+        }
+    }
+
+    private void dottedLine(Canvas canvas, double x1, double y1, double x2, double y2,
+                            int color, float dotRadius) {
+        double dist = Math.hypot(x2 - x1, y2 - y1);
+        int dots = Math.max(2, (int) (dist / 34));
         paint.setShader(null);
         paint.setStyle(Paint.Style.FILL);
-        int dots = 16;
         for (int i = 1; i <= dots; i++) {
             double t = (double) i / dots;
-            double px = fromX + Math.cos(angle) * len * t;
-            double py = fromY + Math.sin(angle) * len * t;
-            float rad = (float) (9 - t * 3.5) * scale;
-            paint.setColor(Color.argb(235, 21, 101, 192));
+            double px = x1 + (x2 - x1) * t;
+            double py = y1 + (y2 - y1) * t;
+            float rad = (float) (dotRadius - t * 2.5) * scale;
+            paint.setColor(color);
             canvas.drawCircle(sx(px, py), sy(px, py), Math.max(rad, 3.5f * scale), paint);
-            paint.setColor(Color.argb(160, 255, 255, 255));
-            canvas.drawCircle(sx(px, py) - rad * 0.3f, sy(px, py) - rad * 0.3f, rad * 0.35f, paint);
+            paint.setColor(Color.argb(150, 255, 255, 255));
+            canvas.drawCircle(sx(px, py) - rad * 0.3f, sy(px, py) - rad * 0.3f,
+                    rad * 0.35f, paint);
         }
-        double ex = fromX + Math.cos(angle) * len;
-        double ey = fromY + Math.sin(angle) * len;
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(4 * scale);
-        paint.setColor(Color.parseColor("#1565C0"));
-        canvas.drawCircle(sx(ex, ey), sy(ex, ey), 17 * scale, paint);
     }
 
     @Override
